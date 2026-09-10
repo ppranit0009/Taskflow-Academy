@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Search, FileText, CheckCircle, Clock, BarChart3, BrainCircuit, Sparkles, X, ChevronRight, Linkedin, MessageSquare, Calendar, BookOpen, User, GraduationCap, AlertCircle, Users, LogOut, Moon, Sun, Eye, Settings, Home, Bell, AlertTriangle, Zap } from 'lucide-react';
+import { Plus, Search, FileText, CheckCircle, Clock, BarChart3, BrainCircuit, Sparkles, X, ChevronRight, Linkedin, MessageSquare, Calendar, BookOpen, User, GraduationCap, AlertCircle, Users, LogOut, Moon, Sun, Eye, Settings, Home, Bell, AlertTriangle, Zap, Mail, Phone } from 'lucide-react';
 import FocusZone from './FocusZone';
 import StudentProfile from './StudentProfile';
 import AttendanceMarker from './AttendanceMarker';
