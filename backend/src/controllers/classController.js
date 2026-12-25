@@ -1,9 +1,20 @@
 const Class = require('../models/Class');
 const User = require('../models/User');
+const { includesId, isSameId } = require('../middleware/rowLevelSecurity');
 
-// @desc    Get all available classes
+// Strip student roster/assignment IDs unless requester is admin or owning teacher
+const sanitizeClassForUser = (clsDoc, user) => {
+  const plain = typeof clsDoc.toObject === 'function' ? clsDoc.toObject() : { ...clsDoc };
+  const isOwner = isSameId(plain.teacher?._id || plain.teacher, user._id);
+  if (user.role !== 'admin' && !isOwner) {
+    delete plain.enrolledStudents;
+  }
+  return plain;
+};
+
+// @desc    Get available classes (rosters hidden from non-owners)
 // @route   GET /api/classes
-// @access  Public
+// @access  Private
 const getClasses = async (req, res) => {
   try {
     const { search, grade } = req.query;
@@ -23,6 +34,7 @@ const getClasses = async (req, res) => {
     }
 
     const classes = await Class.find(query)
+      .select('-enrolledStudents')
       .populate('teacher', 'name email')
       .sort({ createdAt: -1 });
 
@@ -39,16 +51,42 @@ const getClasses = async (req, res) => {
   }
 };
 
-// @desc    Join a class
+// @desc    Get single class (only enrolled student, owning teacher, or admin)
+// @route   GET /api/classes/:id
+// @access  Private
+const getClassById = async (req, res) => {
+  try {
+    const cls = await Class.findById(req.params.id).populate('teacher', 'name email');
+    if (!cls) {
+      return res.status(404).json({ message: 'Class not found' });
+    }
+
+    const isOwner = isSameId(cls.teacher?._id || cls.teacher, req.user._id);
+    const isEnrolled = includesId(cls.enrolledStudents, req.user._id) || includesId(req.user.enrolledClasses, cls._id);
+
+    if (req.user.role !== 'admin' && !isOwner && !isEnrolled) {
+      return res.status(403).json({ message: 'Forbidden: you do not have access to this class' });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: sanitizeClassForUser(cls, req.user)
+    });
+  } catch (error) {
+    return res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// @desc    Join a class (students only)
 // @route   POST /api/classes/join
 // @access  Private
 const joinClass = async (req, res) => {
   try {
     const { classCode } = req.body;
-    const userId = req.user.id;
+    const userId = req.user._id;
 
     // Find class by code
-    const classToJoin = await Class.findOne({ code: classCode.toUpperCase() });
+    const classToJoin = await Class.findOne({ code: String(classCode || '').toUpperCase() });
     
     if (!classToJoin) {
       return res.status(404).json({
@@ -64,7 +102,7 @@ const joinClass = async (req, res) => {
     }
 
     // Check if user is already enrolled
-    if (classToJoin.enrolledStudents.includes(userId)) {
+    if (includesId(classToJoin.enrolledStudents, userId)) {
       return res.status(400).json({
         message: 'You are already enrolled in this class'
       });
@@ -83,7 +121,7 @@ const joinClass = async (req, res) => {
     res.status(200).json({
       success: true,
       message: 'Successfully joined the class',
-      data: classToJoin
+      data: sanitizeClassForUser(classToJoin, req.user)
     });
   } catch (error) {
     res.status(500).json({
@@ -93,15 +131,24 @@ const joinClass = async (req, res) => {
   }
 };
 
-// @desc    Get user's enrolled classes
+// @desc    Get user's own enrolled or taught classes
 // @route   GET /api/classes/enrolled
 // @access  Private
 const getEnrolledClasses = async (req, res) => {
   try {
-    const userId = req.user.id;
+    if (req.user.role === 'admin') {
+      const allClasses = await Class.find({}).populate('teacher', 'name email').sort({ createdAt: -1 });
+      return res.status(200).json({ success: true, count: allClasses.length, data: allClasses });
+    }
 
-    const user = await User.findById(userId).populate({
+    if (req.user.role === 'teacher' || req.user.role === 'classTeacher') {
+      const taughtClasses = await Class.find({ teacher: req.user._id }).populate('teacher', 'name email');
+      return res.status(200).json({ success: true, count: taughtClasses.length, data: taughtClasses });
+    }
+
+    const user = await User.findById(req.user._id).populate({
       path: 'enrolledClasses',
+      select: '-enrolledStudents',
       populate: {
         path: 'teacher',
         select: 'name email'
@@ -146,7 +193,7 @@ const createClass = async (req, res) => {
       schedule,
       maxStudents,
       subjects,
-      teacher: req.user.id
+      teacher: req.user._id
     };
 
     const newClass = await Class.create(classData);
@@ -166,6 +213,7 @@ const createClass = async (req, res) => {
 
 module.exports = {
   getClasses,
+  getClassById,
   joinClass,
   getEnrolledClasses,
   createClass

@@ -2,6 +2,7 @@ const Leave = require('../models/Leave');
 const Teacher = require('../models/Teacher');
 const Timetable = require('../models/Timetable');
 const Notification = require('../models/Notification');
+const { ownsTeacherIdentity } = require('../middleware/rowLevelSecurity');
 
 // AI-powered substitute analysis
 const analyzeSubstitutes = async (leaveRequest) => {
@@ -127,10 +128,21 @@ const submitLeaveRequest = async (req, res) => {
             notifyHOD
         } = req.body;
 
+        // Enforce row-level ownership: non-admins cannot submit leave on behalf of another teacher
+        if (req.user.role !== 'admin' && teacherId) {
+            const isOwner = await ownsTeacherIdentity(req.user, teacherId);
+            if (!isOwner) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Forbidden: you can only submit leave requests for yourself'
+                });
+            }
+        }
+
         // Create leave request
         const leaveRequest = new Leave({
-            teacherId,
-            teacherName,
+            teacherId: teacherId || req.user._id,
+            teacherName: req.user.role === 'admin' ? (teacherName || req.user.name) : req.user.name,
             leaveType,
             startDate,
             endDate,
@@ -140,7 +152,7 @@ const submitLeaveRequest = async (req, res) => {
             priority,
             status: 'pending',
             submittedAt: new Date(),
-            submittedBy: req.user.id
+            submittedBy: req.user._id
         });
 
         await leaveRequest.save();
@@ -236,13 +248,23 @@ const submitLeaveRequest = async (req, res) => {
     }
 };
 
-// Get leave requests for a teacher
+// Get leave requests for a teacher (row-level scoped to owner or admin)
 const getTeacherLeaveRequests = async (req, res) => {
     try {
         const { teacherId } = req.params;
         const { status, page = 1, limit = 10 } = req.query;
 
-        const query = { teacherId };
+        const isAllowed = await ownsTeacherIdentity(req.user, teacherId);
+        if (!isAllowed) {
+            return res.status(403).json({
+                success: false,
+                message: 'Forbidden: you can only view your own leave requests'
+            });
+        }
+
+        const query = req.user.role === 'admin'
+            ? { teacherId }
+            : { $or: [{ teacherId, submittedBy: req.user._id }, { teacherId }] };
         if (status && status !== 'all') {
             query.status = status;
         }
@@ -403,6 +425,14 @@ const respondToSubstituteRequest = async (req, res) => {
             });
         }
 
+        const isRecipient = await ownsTeacherIdentity(req.user, notification.recipientId);
+        if (!isRecipient) {
+            return res.status(403).json({
+                success: false,
+                message: 'Forbidden: you can only respond to your own substitute notifications'
+            });
+        }
+
         notification.status = response;
         notification.responseMessage = message;
         notification.respondedAt = new Date();
@@ -452,11 +482,19 @@ const respondToSubstituteRequest = async (req, res) => {
     }
 };
 
-// Get substitute notifications for a teacher
+// Get substitute notifications for a teacher (row-level scoped to owner or admin)
 const getSubstituteNotifications = async (req, res) => {
     try {
         const { teacherId } = req.params;
         const { status, type, page = 1, limit = 10 } = req.query;
+
+        const isAllowed = await ownsTeacherIdentity(req.user, teacherId);
+        if (!isAllowed) {
+            return res.status(403).json({
+                success: false,
+                message: 'Forbidden: you can only view your own substitute notifications'
+            });
+        }
 
         const query = { recipientId: teacherId };
         if (status && status !== 'all') query.status = status;

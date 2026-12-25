@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { Sparkles, Loader2, Send, Save, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { refineReport } from '../../services/aiPromptService';
+import { useToast } from '../../context/ToastContext';
 
 /**
  * ReportForm Component
  * Dual-mode report editor with AI refinement
  */
-export default function ReportForm({ audience, selectedStudent, onSave }) {
+export default function ReportForm({ audience, selectedStudent, onSave, aiRefineEnabled = true }) {
+    const toast = useToast();
     const [rawText, setRawText] = useState('');
     const [refinedText, setRefinedText] = useState('');
     const [isRefining, setIsRefining] = useState(false);
@@ -14,6 +16,10 @@ export default function ReportForm({ audience, selectedStudent, onSave }) {
     const [saveStatus, setSaveStatus] = useState(null);
 
     const handleAIRefine = async () => {
+        if (!aiRefineEnabled) {
+            toast.warning('AI report refinement is temporarily disabled by administrator.');
+            return;
+        }
         if (!rawText.trim()) {
             return;
         }
@@ -27,6 +33,9 @@ export default function ReportForm({ audience, selectedStudent, onSave }) {
             if (result.success) {
                 setRefinedText(result.refinedText);
                 setShowComparison(true);
+                toast.success('Report refined with AI!');
+            } else {
+                toast.info('AI refinement service is not connected yet.');
             }
 
             setIsRefining(false);
@@ -52,6 +61,7 @@ export default function ReportForm({ audience, selectedStudent, onSave }) {
         onSave(report);
 
         setSaveStatus(sendNow ? 'sent' : 'saved');
+        toast.success(sendNow ? 'Report sent!' : 'Report saved as draft.');
         setTimeout(() => {
             setSaveStatus(null);
             setRawText('');
@@ -106,15 +116,15 @@ export default function ReportForm({ audience, selectedStudent, onSave }) {
 
                 <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                        Raw notes • Will be refined by AI
+                        {aiRefineEnabled ? 'Raw notes • Will be refined by AI' : 'Raw notes • AI refinement temporarily disabled'}
                     </div>
 
                     <button
                         onClick={handleAIRefine}
-                        disabled={!rawText.trim() || isRefining}
+                        disabled={!aiRefineEnabled || !rawText.trim() || isRefining}
                         className={`
               flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all
-              ${!rawText.trim() || isRefining
+              ${!aiRefineEnabled || !rawText.trim() || isRefining
                                 ? 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed'
                                 : 'bg-gradient-to-r from-violet-500 to-purple-600 text-white shadow-lg shadow-violet-500/30 hover:shadow-violet-500/50 hover:scale-105'
                             }

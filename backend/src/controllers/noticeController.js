@@ -1,34 +1,24 @@
 const Notice = require('../models/Notice');
 const User = require('../models/User');
+const { buildNoticeScopeFilter, canAccessNotice } = require('../middleware/rowLevelSecurity');
 
-// Get all notices for a specific audience
+const activeExpiryFilter = () => ({
+  status: 'active',
+  $or: [
+    { expiryDate: null },
+    { expiryDate: { $gt: new Date() } }
+  ]
+});
+
+// Get all notices scoped strictly to the authenticated user's role & enrolled classes
 const getNotices = async (req, res) => {
   try {
     const { audience } = req.query;
-    const userRole = req.user?.role || 'student';
-    
-    // Determine audience based on user role if not specified
-    let targetAudience = audience;
-    if (!targetAudience) {
-      switch (userRole) {
-        case 'admin':
-          targetAudience = 'admin';
-          break;
-        case 'teacher':
-          targetAudience = 'teachers';
-          break;
-        case 'classTeacher':
-          targetAudience = 'classTeachers';
-          break;
-        case 'student':
-          targetAudience = 'students';
-          break;
-        default:
-          targetAudience = 'all';
-      }
-    }
-    
-    const notices = await Notice.findActive(targetAudience)
+    const scopeFilter = buildNoticeScopeFilter(req.user, audience);
+    const query = { $and: [activeExpiryFilter(), scopeFilter] };
+
+    const notices = await Notice.find(query)
+      .sort({ isPinned: -1, priority: 1, postedDate: -1 })
       .populate('author', 'name email')
       .lean();
     
@@ -47,33 +37,15 @@ const getNotices = async (req, res) => {
   }
 };
 
-// Get pinned notices
+// Get pinned notices scoped strictly to the authenticated user
 const getPinnedNotices = async (req, res) => {
   try {
     const { audience } = req.query;
-    const userRole = req.user?.role || 'student';
-    
-    let targetAudience = audience;
-    if (!targetAudience) {
-      switch (userRole) {
-        case 'admin':
-          targetAudience = 'admin';
-          break;
-        case 'teacher':
-          targetAudience = 'teachers';
-          break;
-        case 'classTeacher':
-          targetAudience = 'classTeachers';
-          break;
-        case 'student':
-          targetAudience = 'students';
-          break;
-        default:
-          targetAudience = 'all';
-      }
-    }
-    
-    const notices = await Notice.findPinned(targetAudience)
+    const scopeFilter = buildNoticeScopeFilter(req.user, audience);
+    const query = { $and: [activeExpiryFilter(), { isPinned: true }, scopeFilter] };
+
+    const notices = await Notice.find(query)
+      .sort({ priority: 1, postedDate: -1 })
       .populate('author', 'name email')
       .lean();
     
@@ -92,7 +64,7 @@ const getPinnedNotices = async (req, res) => {
   }
 };
 
-// Get single notice by ID
+// Get single notice by ID (row-level authorization checked)
 const getNoticeById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -106,6 +78,13 @@ const getNoticeById = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Notice not found'
+      });
+    }
+
+    if (!canAccessNotice(req.user, notice)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: you do not have permission to view this notice'
       });
     }
     
@@ -360,6 +339,13 @@ const addComment = async (req, res) => {
         message: 'Notice not found'
       });
     }
+
+    if (!canAccessNotice(req.user, notice)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: you cannot comment on this notice'
+      });
+    }
     
     if (!notice.allowComments) {
       return res.status(403).json({
@@ -390,11 +376,10 @@ const addComment = async (req, res) => {
   }
 };
 
-// Search notices
+// Search notices scoped strictly to the authenticated user
 const searchNotices = async (req, res) => {
   try {
     const { q: searchTerm, audience } = req.query;
-    const userRole = req.user?.role || 'student';
     
     if (!searchTerm) {
       return res.status(400).json({
@@ -402,28 +387,20 @@ const searchNotices = async (req, res) => {
         message: 'Search term is required'
       });
     }
-    
-    let targetAudience = audience;
-    if (!targetAudience) {
-      switch (userRole) {
-        case 'admin':
-          targetAudience = 'admin';
-          break;
-        case 'teacher':
-          targetAudience = 'teachers';
-          break;
-        case 'classTeacher':
-          targetAudience = 'classTeachers';
-          break;
-        case 'student':
-          targetAudience = 'students';
-          break;
-        default:
-          targetAudience = 'all';
-      }
-    }
-    
-    const notices = await Notice.searchNotices(searchTerm, targetAudience)
+
+    const scopeFilter = buildNoticeScopeFilter(req.user, audience);
+    const searchQuery = {
+      $or: [
+        { title: { $regex: searchTerm, $options: 'i' } },
+        { content: { $regex: searchTerm, $options: 'i' } },
+        { tags: { $in: [new RegExp(searchTerm, 'i')] } }
+      ]
+    };
+
+    const notices = await Notice.find({
+      $and: [activeExpiryFilter(), scopeFilter, searchQuery]
+    })
+      .sort({ isPinned: -1, priority: 1, postedDate: -1 })
       .populate('author', 'name email')
       .lean();
     

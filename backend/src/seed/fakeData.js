@@ -1,7 +1,6 @@
 // Comprehensive Fake Data Generator for TaskFlow Academy
 // This file contains realistic demo data for all user roles and features
 
-const faker = require('faker');
 
 // Generate realistic student data
 const generateStudents = (count = 50) => {

@@ -1,67 +1,91 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Search, FileText, CheckCircle, Clock, BarChart3, BrainCircuit, Sparkles, X, ChevronRight, Linkedin, MessageSquare, Calendar } from 'lucide-react';
-import TeacherCommunications from './teacher-comms/TeacherCommunications';
-import CreateAssignmentModal from './CreateAssignmentModal';
-import AttendanceManagement from './AttendanceManagement';
-import NoticeBoardSimple from './NoticeBoardSimple';
-import ClassAnalyticsDashboard from './ClassAnalyticsDashboard';
-import TeacherLeaveManagement from './TeacherLeaveManagement';
-import { getClassById, getClassPerformanceMetrics, getUpcomingAssessments, getClassAnalytics } from '../data/classData';
+import PageLoader from './PageLoader';
+import { FormFieldError } from './FormFieldError';
+import { useToast } from '../context/ToastContext';
+import { useFeatureFlags } from '../context/FeatureFlagContext';
+import { getUserScopedKey } from '../utils/userScope';
+
+const TeacherCommunications = lazy(() => import('./teacher-comms/TeacherCommunications'));
+const CreateAssignmentModal = lazy(() => import('./CreateAssignmentModal'));
+const AttendanceManagement = lazy(() => import('./AttendanceManagement'));
+const NoticeBoardSimple = lazy(() => import('./NoticeBoardSimple'));
+const ClassAnalyticsDashboard = lazy(() => import('./ClassAnalyticsDashboard'));
+const TeacherLeaveManagement = lazy(() => import('./TeacherLeaveManagement'));
 // Data will be fetched from backend API
 
 const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [], notices = [], showCreateModal, setShowCreateModal }) => {
-  // Initialize state from localStorage or defaults
+  const toast = useToast();
+  const { isFeatureEnabled } = useFeatureFlags();
+  const canUseComms = isFeatureEnabled('aiReportRefinement');
+  const canUseAnalytics = isFeatureEnabled('analyticsCharts');
+  const canUseLeave = isFeatureEnabled('aiSubstituteAgent');
+  // Initialize state from user-scoped localStorage or defaults
   const [activeView, setActiveView] = useState(() => {
-    const saved = localStorage.getItem('taskflow-activeView');
+    const saved = localStorage.getItem(getUserScopedKey('taskflow-activeView', user?.id));
     return saved || 'queue';
   });
   const [selectedSubmission, setSelectedSubmission] = useState(() => {
-    const saved = localStorage.getItem('taskflow-selectedSubmission');
+    const saved = localStorage.getItem(getUserScopedKey('taskflow-selectedSubmission', user?.id));
     return saved ? JSON.parse(saved) : null;
   });
   const [aiSummary, setAiSummary] = useState('');
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [searchQuery, setSearchQuery] = useState(() => {
-    const saved = localStorage.getItem('taskflow-searchQuery');
+    const saved = localStorage.getItem(getUserScopedKey('taskflow-searchQuery', user?.id));
     return saved || '';
   });
   const [showSearch, setShowSearch] = useState(false);
   const [showChart, setShowChart] = useState(() => {
-    const saved = localStorage.getItem('taskflow-showChart');
+    const saved = localStorage.getItem(getUserScopedKey('taskflow-showChart', user?.id));
     return saved === 'true';
   });
   const [isHoveringSearch, setIsHoveringSearch] = useState(false);
   const [isHoveringChart, setIsHoveringChart] = useState(false);
   const [createdAssignments, setCreatedAssignments] = useState(() => {
-    const saved = localStorage.getItem('taskflow-createdAssignments');
+    const saved = localStorage.getItem(getUserScopedKey('taskflow-createdAssignments', user?.id));
     return saved ? JSON.parse(saved) : [];
   });
-
-  // Save state to localStorage
-  useEffect(() => {
-    localStorage.setItem('taskflow-activeView', activeView);
-  }, [activeView]);
+  const [gradeValue, setGradeValue] = useState('');
+  const [gradeFeedback, setGradeFeedback] = useState('');
+  const [gradeError, setGradeError] = useState('');
 
   useEffect(() => {
-    if (selectedSubmission) {
-      localStorage.setItem('taskflow-selectedSubmission', JSON.stringify(selectedSubmission));
-    } else {
-      localStorage.removeItem('taskflow-selectedSubmission');
+    if (
+      (activeView === 'communications' && !canUseComms) ||
+      (activeView === 'class-analytics' && !canUseAnalytics) ||
+      (activeView === 'leave' && !canUseLeave)
+    ) {
+      setActiveView('queue');
     }
-  }, [selectedSubmission]);
+  }, [activeView, canUseComms, canUseAnalytics, canUseLeave]);
+
+  // Save state scoped to the current teacher's ID
+  useEffect(() => {
+    localStorage.setItem(getUserScopedKey('taskflow-activeView', user?.id), activeView);
+  }, [activeView, user?.id]);
 
   useEffect(() => {
-    localStorage.setItem('taskflow-searchQuery', searchQuery);
-  }, [searchQuery]);
+    const key = getUserScopedKey('taskflow-selectedSubmission', user?.id);
+    if (selectedSubmission) {
+      localStorage.setItem(key, JSON.stringify(selectedSubmission));
+    } else {
+      localStorage.removeItem(key);
+    }
+  }, [selectedSubmission, user?.id]);
 
   useEffect(() => {
-    localStorage.setItem('taskflow-showChart', showChart.toString());
-  }, [showChart]);
+    localStorage.setItem(getUserScopedKey('taskflow-searchQuery', user?.id), searchQuery);
+  }, [searchQuery, user?.id]);
 
   useEffect(() => {
-    localStorage.setItem('taskflow-createdAssignments', JSON.stringify(createdAssignments));
-  }, [createdAssignments]);
+    localStorage.setItem(getUserScopedKey('taskflow-showChart', user?.id), showChart.toString());
+  }, [showChart, user?.id]);
+
+  useEffect(() => {
+    localStorage.setItem(getUserScopedKey('taskflow-createdAssignments', user?.id), JSON.stringify(createdAssignments));
+  }, [createdAssignments, user?.id]);
 
   const stats = [
     { label: 'Total Submissions', value: '142', change: '+12%', icon: FileText, color: 'indigo' },
@@ -122,13 +146,28 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
     setTimeout(() => {
       setAiSummary("The student demonstrates a strong understanding of component composition and hook usage. Code structure is clean, though error handling in the API fetch logic could be more robust. Overall, the implementation meets all core requirements with excellent attention to accessibility.");
       setIsGeneratingAi(false);
+      toast.success('AI summary generated!');
     }, 1500);
   };
 
   const handleCreateAssignment = (newAssignment) => {
     setCreatedAssignments(prev => [newAssignment, ...prev]);
-    // You could also show a success notification here
-    console.log('New assignment created:', newAssignment);
+    toast.success(`Assignment "${newAssignment?.title || 'New Assignment'}" created!`);
+  };
+
+  const handleSubmitGrade = () => {
+    const numericGrade = Number(gradeValue);
+    if (gradeValue === '' || Number.isNaN(numericGrade) || numericGrade < 0 || numericGrade > 100) {
+      const msg = 'Please enter a valid grade between 0 and 100.';
+      setGradeError(msg);
+      toast.warning(msg);
+      return;
+    }
+    setGradeError('');
+    const targetStudent = (selectedSubmission || filteredQueue[0])?.student || 'student';
+    toast.success(`Grade (${numericGrade}/100) submitted for ${targetStudent}.`);
+    setGradeValue('');
+    setGradeFeedback('');
   };
 
   // Animation variants for smooth transitions
@@ -156,19 +195,21 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
             <FileText className="w-5 h-5" />
             <span>Review Queue</span>
           </button>
-          <button
-            onClick={() => setActiveView('communications')}
-            className={`
-              flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium text-sm transition-all
-              ${activeView === 'communications'
-                ? 'bg-gradient-to-r from-blue-500 to-teal-500 text-white shadow-lg shadow-blue-500/30'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }
-            `}
-          >
-            <MessageSquare className="w-5 h-5" />
-            <span>Communications Hub</span>
-          </button>
+          {canUseComms && (
+            <button
+              onClick={() => setActiveView('communications')}
+              className={`
+                flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium text-sm transition-all
+                ${activeView === 'communications'
+                  ? 'bg-gradient-to-r from-blue-500 to-teal-500 text-white shadow-lg shadow-blue-500/30'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }
+              `}
+            >
+              <MessageSquare className="w-5 h-5" />
+              <span>Communications Hub</span>
+            </button>
+          )}
           <button
             onClick={() => setActiveView('attendance')}
             className={`
@@ -182,38 +223,44 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
             <Calendar className="w-5 h-5" />
             <span>Attendance</span>
           </button>
-          <button
-            onClick={() => setActiveView('class-analytics')}
-            className={`
-              flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium text-sm transition-all
-              ${activeView === 'class-analytics'
-                ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow-lg shadow-purple-500/30'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }
-            `}
-          >
-            <BarChart3 className="w-5 h-5" />
-            <span>Class Analytics</span>
-          </button>
-          <button
-            onClick={() => setActiveView('leave')}
-            className={`
-              flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium text-sm transition-all
-              ${activeView === 'leave'
-                ? 'bg-gradient-to-r from-red-500 to-orange-500 text-white shadow-lg shadow-red-500/30'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }
-            `}
-          >
-            <Calendar className="w-5 h-5" />
-            <span>My Leave</span>
-          </button>
+          {canUseAnalytics && (
+            <button
+              onClick={() => setActiveView('class-analytics')}
+              className={`
+                flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium text-sm transition-all
+                ${activeView === 'class-analytics'
+                  ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow-lg shadow-purple-500/30'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }
+              `}
+            >
+              <BarChart3 className="w-5 h-5" />
+              <span>Class Analytics</span>
+            </button>
+          )}
+          {canUseLeave && (
+            <button
+              onClick={() => setActiveView('leave')}
+              className={`
+                flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium text-sm transition-all
+                ${activeView === 'leave'
+                  ? 'bg-gradient-to-r from-red-500 to-orange-500 text-white shadow-lg shadow-red-500/30'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }
+              `}
+            >
+              <Calendar className="w-5 h-5" />
+              <span>My Leave</span>
+            </button>
+          )}
         </div>
       </div>
 
       <AnimatePresence mode="wait">
-        {activeView === 'communications' ? (
-          <TeacherCommunications students={[]} />
+        {activeView === 'communications' && canUseComms ? (
+          <Suspense fallback={<PageLoader compact />}>
+            <TeacherCommunications students={[]} />
+          </Suspense>
         ) : activeView === 'attendance' ? (
           <motion.div
             key="attendance"
@@ -223,15 +270,17 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
             exit="exit"
             transition={{ duration: 0.3, ease: 'easeInOut' }}
           >
-            <AttendanceManagement
-              attendanceRecords={attendanceRecords || []}
-              students={[]}
-              classes={[]}
-              subjects={subjects}
-              onUpdateAttendance={onUpdateAttendance}
-            />
+            <Suspense fallback={<PageLoader compact />}>
+              <AttendanceManagement
+                attendanceRecords={attendanceRecords || []}
+                students={[]}
+                classes={[]}
+                subjects={subjects}
+                onUpdateAttendance={onUpdateAttendance}
+              />
+            </Suspense>
           </motion.div>
-        ) : activeView === 'class-analytics' ? (
+        ) : activeView === 'class-analytics' && canUseAnalytics ? (
           <motion.div
             key="class-analytics"
             variants={pageVariants}
@@ -240,9 +289,11 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
             exit="exit"
             transition={{ duration: 0.3, ease: 'easeInOut' }}
           >
-            <ClassAnalyticsDashboard />
+            <Suspense fallback={<PageLoader compact />}>
+              <ClassAnalyticsDashboard />
+            </Suspense>
           </motion.div>
-        ) : activeView === 'leave' ? (
+        ) : activeView === 'leave' && canUseLeave ? (
           <motion.div
             key="leave"
             variants={pageVariants}
@@ -251,14 +302,16 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
             exit="exit"
             transition={{ duration: 0.3, ease: 'easeInOut' }}
           >
-            <TeacherLeaveManagement
-              user={user}
-              teachers={[]}
-              subjects={subjects}
-              onLeaveSubmit={(leaveRequest) => {
-                console.log('Leave submitted by subject teacher:', leaveRequest);
-              }}
-            />
+            <Suspense fallback={<PageLoader compact />}>
+              <TeacherLeaveManagement
+                user={user}
+                teachers={[]}
+                subjects={subjects}
+                onLeaveSubmit={(leaveRequest) => {
+                  toast.success(`Leave request submitted (${leaveRequest.leaveType || 'leave'}).`);
+                }}
+              />
+            </Suspense>
           </motion.div>
         ) : (
           <motion.div
@@ -746,13 +799,39 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
 
                       <div>
                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Grade (0-100)</label>
-                        <input type="number" className="w-full rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 py-3 px-4 text-lg font-medium" placeholder="e.g. 95" />
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={gradeValue}
+                          onChange={(e) => {
+                            setGradeValue(e.target.value);
+                            if (gradeError) setGradeError('');
+                          }}
+                          aria-invalid={Boolean(gradeError)}
+                          className={`w-full rounded-lg border bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 py-3 px-4 text-lg font-medium ${
+                            gradeError
+                              ? 'border-red-500 focus:ring-red-500'
+                              : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                          }`}
+                          placeholder="e.g. 95"
+                        />
+                        <FormFieldError message={gradeError} />
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Feedback</label>
-                        <textarea className="w-full rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 h-24 resize-none" placeholder="Enter detailed feedback..."></textarea>
+                        <textarea
+                          value={gradeFeedback}
+                          onChange={(e) => setGradeFeedback(e.target.value)}
+                          className="w-full rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 h-24 resize-none"
+                          placeholder="Enter detailed feedback..."
+                        ></textarea>
                       </div>
-                      <button className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium transition-colors">
+                      <button
+                        type="button"
+                        onClick={handleSubmitGrade}
+                        className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium transition-colors"
+                      >
                         Submit Grade
                       </button>
                     </div>
@@ -763,15 +842,21 @@ const TeacherView = ({ user, attendanceRecords, onUpdateAttendance, subjects = [
 
             {/* Notice Board */}
             <div className="mt-8">
-              <NoticeBoardSimple userRole="teacher" />
+              <Suspense fallback={<PageLoader compact />}>
+                <NoticeBoardSimple userRole="teacher" />
+              </Suspense>
             </div>
 
             {/* Create Assignment Modal */}
-            <CreateAssignmentModal
-              isOpen={showCreateModal}
-              onClose={() => setShowCreateModal(false)}
-              onCreateAssignment={handleCreateAssignment}
-            />
+            {showCreateModal && (
+              <Suspense fallback={null}>
+                <CreateAssignmentModal
+                  isOpen={showCreateModal}
+                  onClose={() => setShowCreateModal(false)}
+                  onCreateAssignment={handleCreateAssignment}
+                />
+              </Suspense>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

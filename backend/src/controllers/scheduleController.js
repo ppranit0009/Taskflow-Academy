@@ -2,6 +2,7 @@ const Schedule = require('../models/Schedule');
 const Room = require('../models/Room');
 const Subject = require('../models/Subject');
 const User = require('../models/User');
+const { includesId, isSameId } = require('../middleware/rowLevelSecurity');
 
 // Algorithmic scheduling system
 class ScheduleOptimizer {
@@ -381,10 +382,31 @@ exports.getSchedules = async (req, res) => {
     const filter = {};
     if (semester) filter.semester = semester;
     if (year) filter.year = parseInt(year);
-    if (teacher) filter.teacher = teacher;
     if (room) filter.room = room;
-    if (classId) filter.class = classId;
     if (dayOfWeek) filter.dayOfWeek = dayOfWeek;
+
+    if (req.user.role === 'student') {
+      const enrolled = req.user.enrolledClasses || [];
+      if (classId && !includesId(enrolled, classId)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: you can only view schedules for classes you are enrolled in'
+        });
+      }
+      filter.class = classId || { $in: enrolled };
+    } else if (req.user.role === 'teacher') {
+      if (teacher && !isSameId(teacher, req.user._id)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: you can only view your own teaching schedule'
+        });
+      }
+      filter.teacher = req.user._id;
+      if (classId) filter.class = classId;
+    } else {
+      if (teacher) filter.teacher = teacher;
+      if (classId) filter.class = classId;
+    }
     
     const schedules = await Schedule.find(filter)
       .populate('teacher', 'name email')
@@ -419,6 +441,13 @@ exports.getScheduleById = async (req, res) => {
         message: 'Schedule not found'
       });
     }
+
+    if (req.user.role === 'student' && !includesId(req.user.enrolledClasses, schedule.class?._id || schedule.class)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: access denied to this schedule' });
+    }
+    if (req.user.role === 'teacher' && !isSameId(schedule.teacher?._id || schedule.teacher, req.user._id)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: access denied to this schedule' });
+    }
     
     res.status(200).json({
       success: true,
@@ -434,18 +463,16 @@ exports.getScheduleById = async (req, res) => {
 
 exports.updateSchedule = async (req, res) => {
   try {
+    const existing = await Schedule.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Schedule not found' });
+    }
+
     const schedule = await Schedule.findByIdAndUpdate(
       req.params.id,
       req.body,
       { new: true, runValidators: true }
     ).populate('teacher room class subject');
-    
-    if (!schedule) {
-      return res.status(404).json({
-        success: false,
-        message: 'Schedule not found'
-      });
-    }
     
     // Check for conflicts after update
     const conflicts = await ConflictDetector.detectConflicts(schedule);
@@ -491,13 +518,30 @@ exports.deleteSchedule = async (req, res) => {
 exports.getTimetableGrid = async (req, res) => {
   try {
     const { semester, year, class: classId } = req.query;
-    
-    const schedules = await Schedule.find({ 
-      semester, 
-      year: parseInt(year), 
-      class: classId,
+
+    if (req.user.role === 'student' && classId && !includesId(req.user.enrolledClasses, classId)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: you can only view timetable grids for your enrolled classes'
+      });
+    }
+
+    const query = {
+      semester,
+      year: parseInt(year),
       status: 'active'
-    })
+    };
+
+    if (req.user.role === 'student') {
+      query.class = classId || { $in: req.user.enrolledClasses || [] };
+    } else if (req.user.role === 'teacher') {
+      query.teacher = req.user._id;
+      if (classId) query.class = classId;
+    } else if (classId) {
+      query.class = classId;
+    }
+    
+    const schedules = await Schedule.find(query)
       .populate('teacher', 'name')
       .populate('room', 'name number')
       .populate('subject', 'name code')

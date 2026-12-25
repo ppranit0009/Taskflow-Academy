@@ -1,19 +1,27 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FileText, TrendingUp, History, MessageSquare } from 'lucide-react';
-import ReportForm from './ReportForm';
 import AudienceToggle from './AudienceToggle';
-import HistoryPanel from './HistoryPanel';
-import ProgressTracker from './ProgressTracker';
-import MessagingHub from './MessagingHub';
+import PageLoader from '../PageLoader';
 import { saveReport, getReportHistory, initializeReportStore } from '../../services/reportService';
 import { mockReports, mockStudentProgress } from '../../store/mockReportsStore';
+import { useToast } from '../../context/ToastContext';
+import { useFeatureFlags } from '../../context/FeatureFlagContext';
+
+const ReportForm = lazy(() => import('./ReportForm'));
+const HistoryPanel = lazy(() => import('./HistoryPanel'));
+const ProgressTracker = lazy(() => import('./ProgressTracker'));
+const MessagingHub = lazy(() => import('./MessagingHub'));
 
 /**
  * TeacherCommunications Component
  * Main container for the AI-powered communication platform
  */
 export default function TeacherCommunications({ students }) {
+    const toast = useToast();
+    const { isFeatureEnabled } = useFeatureFlags();
+    const showProgressCharts = isFeatureEnabled('analyticsCharts');
+    const aiRefineEnabled = isFeatureEnabled('aiReportRefinement');
     const [activeSection, setActiveSection] = useState('report');
     const [audience, setAudience] = useState('student');
     const [selectedStudent, setSelectedStudent] = useState(students[0] || null);
@@ -31,15 +39,21 @@ export default function TeacherCommunications({ students }) {
 
     const handleSendMessage = (messageData) => {
         // In a real app, this would send the message
-        console.log('Message sent:', messageData);
+        toast.success(`Message sent to ${messageData.studentName || 'recipient'}!`);
     };
 
     const sections = [
         { id: 'report', label: 'Report', icon: FileText },
-        { id: 'progress', label: 'Progress', icon: TrendingUp },
+        ...(showProgressCharts ? [{ id: 'progress', label: 'Progress', icon: TrendingUp }] : []),
         { id: 'history', label: 'History', icon: History },
         { id: 'messages', label: 'Messages', icon: MessageSquare }
     ];
+
+    useEffect(() => {
+        if (activeSection === 'progress' && !showProgressCharts) {
+            setActiveSection('report');
+        }
+    }, [activeSection, showProgressCharts]);
 
     const pageVariants = {
         initial: { opacity: 0, x: 20 },
@@ -123,32 +137,35 @@ export default function TeacherCommunications({ students }) {
                     exit="exit"
                     transition={{ duration: 0.3, ease: 'easeInOut' }}
                 >
-                    {activeSection === 'report' && (
-                        <ReportForm
-                            audience={audience}
-                            selectedStudent={selectedStudent}
-                            onSave={handleSaveReport}
-                        />
-                    )}
+                    <Suspense fallback={<PageLoader compact />}>
+                        {activeSection === 'report' && (
+                            <ReportForm
+                                audience={audience}
+                                selectedStudent={selectedStudent}
+                                onSave={handleSaveReport}
+                                aiRefineEnabled={aiRefineEnabled}
+                            />
+                        )}
 
-                    {activeSection === 'progress' && (
-                        <ProgressTracker
-                            students={students}
-                            progressData={mockStudentProgress}
-                        />
-                    )}
+                        {activeSection === 'progress' && showProgressCharts && (
+                            <ProgressTracker
+                                students={students}
+                                progressData={mockStudentProgress}
+                            />
+                        )}
 
-                    {activeSection === 'history' && (
-                        <HistoryPanel reports={reports} />
-                    )}
+                        {activeSection === 'history' && (
+                            <HistoryPanel reports={reports} />
+                        )}
 
-                    {activeSection === 'messages' && (
-                        <MessagingHub
-                            students={students}
-                            audience={audience}
-                            onSendMessage={handleSendMessage}
-                        />
-                    )}
+                        {activeSection === 'messages' && (
+                            <MessagingHub
+                                students={students}
+                                audience={audience}
+                                onSendMessage={handleSendMessage}
+                            />
+                        )}
+                    </Suspense>
                 </motion.div>
             </AnimatePresence>
         </div>

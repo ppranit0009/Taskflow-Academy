@@ -5,27 +5,28 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
+    "start:staging": "node -e \"process.env.APP_ENV='staging'; process.env.PORT=process.env.PORT||'5001'; require('./src/server');\"",
     "dev": "nodemon src/server.js",
     "test": "jest",
     "seed": "node src/seed/seedDatabase.js",
-    "seed:fake": "node -e \"require('./src/seed/seedDatabase').seedDatabase()\""
+    "seed:fake": "node -e \"require('./src/seed/seedDatabase').seedDatabase()\"",
+    "audit:prod": "npm audit --omit=dev"
   },
   "dependencies": {
-    "bcryptjs": "^2.4.3",
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
-    "dotenv": "^16.3.1",
+    "dotenv": "^18.0.10",
     "express": "^4.18.2",
-    "express-rate-limit": "^6.10.0",
-    "faker": "^6.6.6",
-    "helmet": "^7.0.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^7.5.0",
-    "multer": "^2.1.1",
-    "supertest": "^7.2.2"
+    "mongoose": "^9.13.6",
+    "multer": "^2.5.0"
   },
   "devDependencies": {
     "jest": "^29.7.0",
-    "nodemon": "^3.0.1"
+    "nodemon": "^3.1.14",
+    "supertest": "^7.3.2"
   },
   "keywords": [
     "education",

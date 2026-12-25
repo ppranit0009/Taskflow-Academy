@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { MessageSquare, Send, CheckCircle2, Star, AlertTriangle, Calendar } from 'lucide-react';
 import { messageTemplates } from '../../store/mockReportsStore';
+import { useToast } from '../../context/ToastContext';
 
 /**
  * MessagingHub Component
  * Professional messaging suite with templates
  */
 export default function MessagingHub({ students, audience, onSendMessage }) {
+    const toast = useToast();
     const [selectedTemplate, setSelectedTemplate] = useState(null);
     const [selectedStudent, setSelectedStudent] = useState(students[0] || null);
     const [customMessage, setCustomMessage] = useState('');
@@ -27,7 +29,10 @@ export default function MessagingHub({ students, audience, onSendMessage }) {
     };
 
     const handleSend = () => {
-        if (!customMessage.trim()) return;
+        if (!customMessage.trim()) {
+            toast.warning('Please enter a message before sending.');
+            return;
+        }
 
         const message = {
             studentId: selectedStudent?.id,
@@ -38,7 +43,11 @@ export default function MessagingHub({ students, audience, onSendMessage }) {
             sentAt: new Date().toISOString()
         };
 
-        onSendMessage(message);
+        if (onSendMessage) {
+            onSendMessage(message);
+        } else {
+            toast.success('Message sent successfully!');
+        }
 
         setSendStatus('sent');
         setTimeout(() => {

@@ -3,8 +3,11 @@ import {
   Users, BookOpen, Plus, Search, GraduationCap, CheckCircle, 
   AlertCircle, Clock, Calendar, MapPin, UserCheck, X, ArrowRight
 } from 'lucide-react';
+import { useToast } from '../context/ToastContext';
+import { getUserScopedKey } from '../utils/userScope';
 
 const JoinClassPage = ({ user, onClassJoined, onNavigateBack }) => {
+  const toast = useToast();
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
   const [joinedClass, setJoinedClass] = useState(null);
@@ -91,17 +94,17 @@ const JoinClassPage = ({ user, onClassJoined, onNavigateBack }) => {
     }
   ]);
 
-  // Load recently joined classes from localStorage
+  // Load recently joined classes scoped strictly to the current user
   useEffect(() => {
-    const saved = localStorage.getItem('recentlyJoinedClasses');
-    if (saved) {
-      setRecentClasses(JSON.parse(saved));
-    }
-  }, []);
+    const saved = localStorage.getItem(getUserScopedKey('recentlyJoinedClasses', user?.id));
+    setRecentClasses(saved ? JSON.parse(saved) : []);
+  }, [user?.id]);
 
   const handleJoinClass = async () => {
     if (!joinCode.trim()) {
-      setError('Please enter a class code');
+      const msg = 'Please enter a class code';
+      setError(msg);
+      toast.warning(msg);
       return;
     }
 
@@ -116,7 +119,9 @@ const JoinClassPage = ({ user, onClassJoined, onNavigateBack }) => {
 
       if (classToJoin) {
         if (classToJoin.currentStudents >= classToJoin.maxStudents) {
-          setError('This class is already full!');
+          const msg = 'This class is already full!';
+          setError(msg);
+          toast.warning(msg);
           setIsJoining(false);
           return;
         }
@@ -124,7 +129,9 @@ const JoinClassPage = ({ user, onClassJoined, onNavigateBack }) => {
         // Check if already joined
         const alreadyJoined = recentClasses.find(c => c.id === classToJoin.id);
         if (alreadyJoined) {
-          setError('You have already joined this class!');
+          const msg = 'You have already joined this class!';
+          setError(msg);
+          toast.info(msg);
           setIsJoining(false);
           return;
         }
@@ -137,20 +144,24 @@ const JoinClassPage = ({ user, onClassJoined, onNavigateBack }) => {
 
         setJoinedClass(joinedClassData);
         
-        // Add to recent classes
+        // Add to recent classes scoped to this user
         const updatedRecent = [joinedClassData, ...recentClasses.slice(0, 4)];
         setRecentClasses(updatedRecent);
-        localStorage.setItem('recentlyJoinedClasses', JSON.stringify(updatedRecent));
+        localStorage.setItem(getUserScopedKey('recentlyJoinedClasses', user?.id), JSON.stringify(updatedRecent));
 
         // Notify parent component
         if (onClassJoined) {
           onClassJoined(joinedClassData);
+        } else {
+          toast.success(`Successfully joined ${joinedClassData.name}!`);
         }
 
         setJoinCode('');
         setIsJoining(false);
       } else {
-        setError('Invalid class code. Please check and try again.');
+        const msg = 'Invalid class code. Please check and try again.';
+        setError(msg);
+        toast.error(msg);
         setIsJoining(false);
       }
     }, 1500);
@@ -240,7 +251,12 @@ const JoinClassPage = ({ user, onClassJoined, onNavigateBack }) => {
                         setError('');
                       }}
                       placeholder="Enter class code (e.g., MATH101)"
-                      className="w-full px-6 py-4 text-2xl font-mono border-2 border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-4 focus:ring-blue-500/20 focus:border-blue-500 text-center transition-all"
+                      aria-invalid={Boolean(error)}
+                      className={`w-full px-6 py-4 text-2xl font-mono border-2 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-4 text-center transition-all ${
+                        error
+                          ? 'border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                          : 'border-slate-300 dark:border-slate-600 focus:ring-blue-500/20 focus:border-blue-500'
+                      }`}
                       maxLength={10}
                       disabled={isJoining}
                     />
@@ -255,7 +271,7 @@ const JoinClassPage = ({ user, onClassJoined, onNavigateBack }) => {
                   </div>
                   <button
                     onClick={handleJoinClass}
-                    disabled={!joinCode.trim() || isJoining}
+                    disabled={isJoining}
                     className="px-8 py-4 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-xl hover:from-blue-700 hover:to-cyan-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg font-semibold text-lg min-w-[140px] flex items-center justify-center gap-2"
                   >
                     {isJoining ? (

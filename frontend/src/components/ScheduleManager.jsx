@@ -6,8 +6,13 @@ import {
   Filter, Search, ChevronDown, ChevronRight, Grid, List, Eye,
   Bell, Zap, Target, TrendingUp, BarChart3, Activity
 } from 'lucide-react';
+import { useToast } from '../context/ToastContext';
+import { useFeatureFlags } from '../context/FeatureFlagContext';
 
 const ScheduleManager = ({ user }) => {
+  const toast = useToast();
+  const { isFeatureEnabled } = useFeatureFlags();
+  const canAutoGenerate = isFeatureEnabled('autoScheduleGenerator');
   const [activeTab, setActiveTab] = useState('constraints');
   const [schedules, setSchedules] = useState([]);
   const [conflicts, setConflicts] = useState([]);
@@ -15,7 +20,6 @@ const ScheduleManager = ({ user }) => {
   const [showConstraintsModal, setShowConstraintsModal] = useState(false);
   const [selectedSchedule, setSelectedSchedule] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [notification, setNotification] = useState(null);
   const [viewMode, setViewMode] = useState('grid'); // grid or list
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDay, setFilterDay] = useState('all');
@@ -104,19 +108,13 @@ const ScheduleManager = ({ user }) => {
     setSchedules(mockSchedules);
   }, []);
 
-  // Clear notification after 3 seconds
-  useEffect(() => {
-    if (notification) {
-      const timer = setTimeout(() => {
-        setNotification(null);
-      }, 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [notification]);
-
   const handleGenerateSchedule = async () => {
+    if (!canAutoGenerate) {
+      toast.warning('Auto-schedule generator is temporarily disabled by administrator.');
+      return;
+    }
     setLoading(true);
-    setNotification({ type: 'info', message: 'Generating optimal schedule...' });
+    toast.info('Generating optimal schedule...');
     
     // Simulate API call
     setTimeout(() => {
@@ -134,13 +132,17 @@ const ScheduleManager = ({ user }) => {
       
       setSchedules([...schedules, newSchedule]);
       setLoading(false);
-      setNotification({ type: 'success', message: 'Schedule generated successfully!' });
+      toast.success('Schedule generated successfully!');
     }, 2000);
   };
 
   const handleDetectConflicts = async () => {
+    if (!canAutoGenerate) {
+      toast.warning('Auto-schedule generator is temporarily disabled by administrator.');
+      return;
+    }
     setLoading(true);
-    setNotification({ type: 'info', message: 'Detecting conflicts...' });
+    toast.info('Detecting conflicts...');
     
     // Simulate conflict detection
     setTimeout(() => {
@@ -162,16 +164,16 @@ const ScheduleManager = ({ user }) => {
       setConflicts(detectedConflicts);
       setShowConflictModal(true);
       setLoading(false);
-      setNotification({ type: 'warning', message: `Found ${detectedConflicts.length} conflicts` });
+      toast.warning(`Found ${detectedConflicts.length} conflicts`);
     }, 1500);
   };
 
   const handleExportTimetable = () => {
-    setNotification({ type: 'success', message: 'Timetable exported successfully!' });
+    toast.success('Timetable exported successfully!');
   };
 
   const handleSaveConstraints = () => {
-    setNotification({ type: 'success', message: 'Constraints saved successfully!' });
+    toast.success('Constraints saved successfully!');
     setShowConstraintsModal(false);
   };
 
@@ -250,7 +252,7 @@ const ScheduleManager = ({ user }) => {
               </button>
               <button
                 onClick={() => {
-                  setNotification({ type: 'info', message: 'Resolving conflicts...' });
+                  toast.info('Resolving conflicts...');
                   setShowConflictModal(false);
                 }}
                 className="flex-1 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors"
@@ -490,24 +492,6 @@ const ScheduleManager = ({ user }) => {
 
   return (
     <div className="space-y-6">
-      {/* Notification Display */}
-      {notification && (
-        <div className={`fixed top-4 right-4 z-50 p-4 rounded-lg shadow-lg border ${
-          notification.type === 'success' ? 'bg-green-50 text-green-700 border-green-200' :
-          notification.type === 'warning' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
-          notification.type === 'error' ? 'bg-red-50 text-red-700 border-red-200' :
-          'bg-blue-50 text-blue-700 border-blue-200'
-        }`}>
-          <div className="flex items-center gap-2">
-            {notification.type === 'success' && <CheckCircle className="w-5 h-5" />}
-            {notification.type === 'warning' && <AlertTriangle className="w-5 h-5" />}
-            {notification.type === 'error' && <X className="w-5 h-5" />}
-            {notification.type === 'info' && <Bell className="w-5 h-5" />}
-            <span>{notification.message}</span>
-          </div>
-        </div>
-      )}
-
       {/* Header */}
       <div className="bg-gradient-to-r from-blue-600 to-indigo-600 rounded-2xl p-8 text-white shadow-2xl">
         <div className="flex items-center justify-between">
@@ -542,19 +526,21 @@ const ScheduleManager = ({ user }) => {
         </button>
         <button
           onClick={handleGenerateSchedule}
-          disabled={loading}
-          className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2 disabled:opacity-50"
+          disabled={loading || !canAutoGenerate}
+          title={!canAutoGenerate ? 'Feature temporarily disabled by administrator' : undefined}
+          className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Zap className="w-4 h-4" />
-          {loading ? 'Generating...' : 'Auto Generate'}
+          {!canAutoGenerate ? 'Auto Generate (Disabled)' : loading ? 'Generating...' : 'Auto Generate'}
         </button>
         <button
           onClick={handleDetectConflicts}
-          disabled={loading}
-          className="px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors flex items-center gap-2 disabled:opacity-50"
+          disabled={loading || !canAutoGenerate}
+          title={!canAutoGenerate ? 'Feature temporarily disabled by administrator' : undefined}
+          className="px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <AlertTriangle className="w-4 h-4" />
-          {loading ? 'Detecting...' : 'Detect Conflicts'}
+          {!canAutoGenerate ? 'Detect Conflicts (Disabled)' : loading ? 'Detecting...' : 'Detect Conflicts'}
         </button>
         <button
           onClick={handleExportTimetable}
@@ -765,7 +751,7 @@ const ScheduleManager = ({ user }) => {
                           View
                         </button>
                         <button
-                          onClick={() => setNotification({ type: 'info', message: 'Edit schedule' })}
+                          onClick={() => toast.info(`Editing schedule ${schedule.id}`)}
                           className="flex-1 px-3 py-1 bg-slate-600 text-white text-sm rounded-lg hover:bg-slate-700 transition-colors"
                         >
                           <Edit className="w-3 h-3 inline mr-1" />
@@ -818,7 +804,7 @@ const ScheduleManager = ({ user }) => {
                                 <Eye className="w-4 h-4" />
                               </button>
                               <button
-                                onClick={() => setNotification({ type: 'info', message: 'Edit schedule' })}
+                                onClick={() => toast.info(`Editing schedule ${schedule.id}`)}
                                 className="p-1 text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded"
                               >
                                 <Edit className="w-4 h-4" />
@@ -887,7 +873,7 @@ const ScheduleManager = ({ user }) => {
                           </div>
                         </div>
                         <button
-                          onClick={() => setNotification({ type: 'info', message: 'Resolving conflict...' })}
+                          onClick={() => toast.info('Resolving conflict...')}
                           className="px-3 py-1 bg-orange-600 text-white text-sm rounded-lg hover:bg-orange-700 transition-colors"
                         >
                           Resolve
@@ -923,6 +909,7 @@ const ScheduleManager = ({ user }) => {
 };
 
 const TimetableView = ({ schedules }) => {
+  const toast = useToast();
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
   const timeSlots = [
     '08:00-09:30', '09:30-11:00', '11:00-12:30', '13:00-14:30', '14:30-16:00', '16:00-17:30'
@@ -945,7 +932,7 @@ const TimetableView = ({ schedules }) => {
           Timetable View
         </h3>
         <button
-          onClick={() => setNotification({ type: 'success', message: 'Timetable exported!' })}
+          onClick={() => toast.success('Timetable exported!')}
           className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
         >
           <Download className="w-4 h-4" />

@@ -5,8 +5,9 @@ import {
     User, BookOpen, Zap, RefreshCw, Bell, X, ChevronDown, ChevronUp
 } from 'lucide-react';
 
-// Shared storage key so AI agent and student portal talk to each other
-export const EMERGENCY_TIMETABLE_KEY = 'taskflow-emergency-timetable';
+import { EMERGENCY_TIMETABLE_KEY } from '../constants/storageKeys';
+
+export { EMERGENCY_TIMETABLE_KEY };
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 

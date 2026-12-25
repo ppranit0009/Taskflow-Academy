@@ -1,20 +1,26 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Users, BookOpen, Calendar, TrendingUp, Award, AlertCircle,
     CheckCircle, Clock, BarChart3, PieChart, Activity, UserCheck,
     GraduationCap, ClipboardList, Target, Zap, Eye, FileText, MessageSquare, Send, X, Plus, Bell, AlertTriangle
 } from 'lucide-react';
-import AttendanceManagement from './AttendanceManagement';
-import TeacherCommunications from './teacher-comms/TeacherCommunications';
-import NoticeBoardSimple from './NoticeBoardSimple';
-import TeacherCommunityGroup from './TeacherCommunityGroup';
-import ClassAnalyticsDashboard from './ClassAnalyticsDashboard';
-import LectureCancellationNotification from './LectureCancellationNotification';
-import TeacherLeaveManagement from './TeacherLeaveManagement';
-import { getClassById, getClassPerformanceMetrics, getUpcomingAssessments } from '../data/classData';
+import PageLoader from './PageLoader';
+import { FormErrorBanner, FormFieldError } from './FormFieldError';
+import { useToast } from '../context/ToastContext';
+import { useFeatureFlags } from '../context/FeatureFlagContext';
+
+const AttendanceManagement = lazy(() => import('./AttendanceManagement'));
+const TeacherCommunications = lazy(() => import('./teacher-comms/TeacherCommunications'));
+const NoticeBoardSimple = lazy(() => import('./NoticeBoardSimple'));
+const TeacherCommunityGroup = lazy(() => import('./TeacherCommunityGroup'));
+const ClassAnalyticsDashboard = lazy(() => import('./ClassAnalyticsDashboard'));
+const LectureCancellationNotification = lazy(() => import('./LectureCancellationNotification'));
+const TeacherLeaveManagement = lazy(() => import('./TeacherLeaveManagement'));
 
 const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecords, assignments, submissions, onUpdateAttendance, classes, notices = [] }) => {
+    const toast = useToast();
+    const { isFeatureEnabled } = useFeatureFlags();
     const [activeTab, setActiveTab] = useState('overview');
     const [selectedTeacher, setSelectedTeacher] = useState(null);
     const [showMessageModal, setShowMessageModal] = useState(false);
@@ -35,6 +41,8 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
         classCode: ''
     });
     const [createdClasses, setCreatedClasses] = useState([]);
+    const [classFormErrors, setClassFormErrors] = useState({});
+    const [cancellationErrors, setCancellationErrors] = useState({});
 
     // Lecture Cancellation State
     const [showLectureCancellationModal, setShowLectureCancellationModal] = useState(false);
@@ -108,19 +116,26 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
         );
     }, [teachers, subjects]);
 
-    const tabs = [
+    const allTabs = [
         { id: 'overview', label: 'Overview', icon: BarChart3 },
         { id: 'createClass', label: 'Create Class', icon: Plus },
         { id: 'teachers', label: 'Subject Teachers', icon: Users },
-        { id: 'community', label: 'Teacher Community', icon: MessageSquare },
+        { id: 'community', label: 'Teacher Community', icon: MessageSquare, flag: 'teacherCommunity' },
         { id: 'attendance', label: 'Attendance', icon: Calendar },
         { id: 'attendanceManagement', label: 'Mark Attendance', icon: UserCheck },
         { id: 'progress', label: 'Student Progress', icon: TrendingUp },
-        { id: 'communications', label: 'Communications', icon: MessageSquare },
-        { id: 'leaveManagement', label: 'Leave Management', icon: Calendar },
+        { id: 'communications', label: 'Communications', icon: MessageSquare, flag: 'aiReportRefinement' },
+        { id: 'leaveManagement', label: 'Leave Management', icon: Calendar, flag: 'aiSubstituteAgent' },
         { id: 'lectureCancellation', label: 'Cancel Lecture', icon: AlertTriangle },
-        { id: 'analytics', label: 'Analytics', icon: PieChart }
+        { id: 'analytics', label: 'Analytics', icon: PieChart, flag: 'analyticsCharts' }
     ];
+    const tabs = allTabs.filter((tab) => !tab.flag || isFeatureEnabled(tab.flag));
+
+    useEffect(() => {
+        if (!tabs.some((tab) => tab.id === activeTab)) {
+            setActiveTab('overview');
+        }
+    }, [tabs, activeTab]);
 
     const pageVariants = {
         initial: { opacity: 0, y: 20 },
@@ -136,11 +151,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
 
     const handleSendMessage = () => {
         // In a real app, this would send the message to a backend
-        console.log('Sending message to:', messageRecipient.name);
-        console.log('Message data:', messageData);
-
-        // Show success notification (you can integrate with your notification system)
-        alert(`Message sent successfully to ${messageRecipient.name}!`);
+        toast.success(`Message sent to ${messageRecipient.name}!`);
 
         // Reset and close
         setShowMessageModal(false);
@@ -165,6 +176,17 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
     };
 
     const handleCreateClass = () => {
+        const errs = {};
+        if (!classFormData.className.trim()) errs.className = 'Class name is required.';
+        if (!classFormData.grade) errs.grade = 'Grade level is required.';
+        if (!classFormData.section.trim()) errs.section = 'Section is required.';
+        if (Object.keys(errs).length > 0) {
+            setClassFormErrors(errs);
+            toast.warning('Please fill in Class Name, Grade Level, and Section.');
+            return;
+        }
+        setClassFormErrors({});
+
         const newClass = {
             id: `C${Date.now()}`,
             ...classFormData,
@@ -189,7 +211,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
             classCode: ''
         });
 
-        alert(`Class created successfully! Class Code: ${newClass.classCode}`);
+        toast.success(`Class created! Join Code: ${newClass.classCode}`, { title: 'Class Created' });
     };
 
     const handleAddTeacherToClass = (teacherId) => {
@@ -211,6 +233,19 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
 
     // Lecture Cancellation Functions
     const handleLectureCancellation = () => {
+        const errs = {};
+        if (!lectureCancellationData.subject) errs.subject = 'Subject is required.';
+        if (!lectureCancellationData.teacher) errs.teacher = 'Absent teacher is required.';
+        if (!lectureCancellationData.date) errs.date = 'Lecture date is required.';
+        if (!lectureCancellationData.time) errs.time = 'Lecture time is required.';
+        if (!lectureCancellationData.reason) errs.reason = 'Reason for cancellation is required.';
+        if (Object.keys(errs).length > 0) {
+            setCancellationErrors(errs);
+            toast.warning('Please complete all required cancellation fields.');
+            return;
+        }
+        setCancellationErrors({});
+
         const newNotification = {
             id: `notif-${Date.now()}`,
             type: 'cancellation',
@@ -254,7 +289,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
         setShowLectureCancellationModal(false);
 
         // Show success notification
-        alert('Lecture cancellation notification sent successfully!');
+        toast.success('Lecture cancellation notification sent!');
     };
 
     const handleMarkNotificationAsRead = (notificationId) => {
@@ -338,31 +373,50 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                 <Plus className="w-6 h-6 text-purple-500" />
                                 Create New Class Room
                             </h3>
+
+                            {Object.keys(classFormErrors).length > 0 && (
+                                <div className="mb-6">
+                                    <FormErrorBanner message="Please fill in the required class fields below." />
+                                </div>
+                            )}
                             
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                                 {/* Class Basic Info */}
                                 <div className="space-y-4">
                                     <div>
                                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                                            Class Name
+                                            Class Name <span className="text-red-500">*</span>
                                         </label>
                                         <input
                                             type="text"
                                             value={classFormData.className}
-                                            onChange={(e) => setClassFormData({...classFormData, className: e.target.value})}
-                                            className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setClassFormData({...classFormData, className: e.target.value});
+                                                if (classFormErrors.className) setClassFormErrors(prev => ({ ...prev, className: '' }));
+                                            }}
+                                            aria-invalid={Boolean(classFormErrors.className)}
+                                            className={`w-full px-4 py-2 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                classFormErrors.className ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-purple-500'
+                                            }`}
                                             placeholder="e.g., Mathematics 101"
                                         />
+                                        <FormFieldError message={classFormErrors.className} />
                                     </div>
                                     
                                     <div>
                                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                                            Grade Level
+                                            Grade Level <span className="text-red-500">*</span>
                                         </label>
                                         <select
                                             value={classFormData.grade}
-                                            onChange={(e) => setClassFormData({...classFormData, grade: e.target.value})}
-                                            className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setClassFormData({...classFormData, grade: e.target.value});
+                                                if (classFormErrors.grade) setClassFormErrors(prev => ({ ...prev, grade: '' }));
+                                            }}
+                                            aria-invalid={Boolean(classFormErrors.grade)}
+                                            className={`w-full px-4 py-2 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                classFormErrors.grade ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-purple-500'
+                                            }`}
                                         >
                                             <option value="">Select Grade</option>
                                             <option value="Grade 9">Grade 9</option>
@@ -370,19 +424,27 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                             <option value="Grade 11">Grade 11</option>
                                             <option value="Grade 12">Grade 12</option>
                                         </select>
+                                        <FormFieldError message={classFormErrors.grade} />
                                     </div>
                                     
                                     <div>
                                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                                            Section
+                                            Section <span className="text-red-500">*</span>
                                         </label>
                                         <input
                                             type="text"
                                             value={classFormData.section}
-                                            onChange={(e) => setClassFormData({...classFormData, section: e.target.value})}
-                                            className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setClassFormData({...classFormData, section: e.target.value});
+                                                if (classFormErrors.section) setClassFormErrors(prev => ({ ...prev, section: '' }));
+                                            }}
+                                            aria-invalid={Boolean(classFormErrors.section)}
+                                            className={`w-full px-4 py-2 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                classFormErrors.section ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-purple-500'
+                                            }`}
                                             placeholder="e.g., A, B, C"
                                         />
+                                        <FormFieldError message={classFormErrors.section} />
                                     </div>
                                     
                                     <div>
@@ -522,8 +584,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                 <button
                                     type="button"
                                     onClick={handleCreateClass}
-                                    disabled={!classFormData.className || !classFormData.grade || !classFormData.section}
-                                    className="px-6 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-lg hover:from-purple-700 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
+                                    className="px-6 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-lg hover:from-purple-700 hover:to-indigo-700 transition-all shadow-lg"
                                 >
                                     Create Class Room
                                 </button>
@@ -741,7 +802,9 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                         exit="exit"
                         transition={{ duration: 0.3 }}
                     >
-                        <TeacherCommunityGroup teachers={teachers} user={user} />
+                        <Suspense fallback={<PageLoader compact />}>
+                            <TeacherCommunityGroup teachers={teachers} user={user} />
+                        </Suspense>
                     </motion.div>
                 )}
 
@@ -920,13 +983,15 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                         exit="exit"
                         transition={{ duration: 0.3 }}
                     >
-                        <AttendanceManagement
-                            attendanceRecords={attendanceRecords || []}
-                            students={classStudents}
-                            classes={classes || []}
-                            subjects={subjects}
-                            onUpdateAttendance={onUpdateAttendance}
-                        />
+                        <Suspense fallback={<PageLoader compact />}>
+                            <AttendanceManagement
+                                attendanceRecords={attendanceRecords || []}
+                                students={classStudents}
+                                classes={classes || []}
+                                subjects={subjects}
+                                onUpdateAttendance={onUpdateAttendance}
+                            />
+                        </Suspense>
                     </motion.div>
                 )}
 
@@ -939,7 +1004,9 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                         exit="exit"
                         transition={{ duration: 0.3 }}
                     >
-                        <TeacherCommunications students={classStudents} />
+                        <Suspense fallback={<PageLoader compact />}>
+                            <TeacherCommunications students={classStudents} />
+                        </Suspense>
                     </motion.div>
                 )}
 
@@ -952,7 +1019,9 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                         exit="exit"
                         transition={{ duration: 0.3 }}
                     >
-                        <ClassAnalyticsDashboard />
+                        <Suspense fallback={<PageLoader compact />}>
+                            <ClassAnalyticsDashboard />
+                        </Suspense>
                     </motion.div>
                 )}
 
@@ -965,15 +1034,16 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                         exit="exit"
                         transition={{ duration: 0.3 }}
                     >
-                        <TeacherLeaveManagement 
-                            user={user}
-                            teachers={teachers}
-                            subjects={subjects}
-                            onLeaveSubmit={(leaveRequest) => {
-                                console.log('Leave request submitted:', leaveRequest);
-                                // Handle leave request submission
-                            }}
-                        />
+                        <Suspense fallback={<PageLoader compact />}>
+                            <TeacherLeaveManagement 
+                                user={user}
+                                teachers={teachers}
+                                subjects={subjects}
+                                onLeaveSubmit={(leaveRequest) => {
+                                    toast.success(`Leave request submitted (${leaveRequest.leaveType || 'leave'}).`);
+                                }}
+                            />
+                        </Suspense>
                     </motion.div>
                 )}
 
@@ -1053,6 +1123,12 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                 <AlertTriangle className="w-6 h-6 text-red-500" />
                                 Cancel Lecture Due to Teacher Absence
                             </h3>
+
+                            {Object.keys(cancellationErrors).length > 0 && (
+                                <div className="mb-6">
+                                    <FormErrorBanner message="Please complete all required cancellation fields below." />
+                                </div>
+                            )}
                             
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                                 {/* Left Column - Basic Info */}
@@ -1063,8 +1139,14 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                         </label>
                                         <select
                                             value={lectureCancellationData.subject}
-                                            onChange={(e) => setLectureCancellationData({...lectureCancellationData, subject: e.target.value})}
-                                            className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setLectureCancellationData({...lectureCancellationData, subject: e.target.value});
+                                                if (cancellationErrors.subject) setCancellationErrors(prev => ({ ...prev, subject: '' }));
+                                            }}
+                                            aria-invalid={Boolean(cancellationErrors.subject)}
+                                            className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                cancellationErrors.subject ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-red-500'
+                                            }`}
                                         >
                                             <option value="">Select Subject</option>
                                             <option value="Computer Programming">Computer Programming</option>
@@ -1073,6 +1155,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                             <option value="Data Structures">Data Structures</option>
                                             <option value="Web Development">Web Development</option>
                                         </select>
+                                        <FormFieldError message={cancellationErrors.subject} />
                                     </div>
                                     
                                     <div>
@@ -1081,8 +1164,14 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                         </label>
                                         <select
                                             value={lectureCancellationData.teacher}
-                                            onChange={(e) => setLectureCancellationData({...lectureCancellationData, teacher: e.target.value})}
-                                            className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setLectureCancellationData({...lectureCancellationData, teacher: e.target.value});
+                                                if (cancellationErrors.teacher) setCancellationErrors(prev => ({ ...prev, teacher: '' }));
+                                            }}
+                                            aria-invalid={Boolean(cancellationErrors.teacher)}
+                                            className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                cancellationErrors.teacher ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-red-500'
+                                            }`}
                                         >
                                             <option value="">Select Teacher</option>
                                             {teachers.filter(t => t.role !== 'Class Teacher').map((teacher) => (
@@ -1091,6 +1180,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                                 </option>
                                             ))}
                                         </select>
+                                        <FormFieldError message={cancellationErrors.teacher} />
                                     </div>
                                     
                                     <div>
@@ -1100,9 +1190,16 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                         <input
                                             type="date"
                                             value={lectureCancellationData.date}
-                                            onChange={(e) => setLectureCancellationData({...lectureCancellationData, date: e.target.value})}
-                                            className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setLectureCancellationData({...lectureCancellationData, date: e.target.value});
+                                                if (cancellationErrors.date) setCancellationErrors(prev => ({ ...prev, date: '' }));
+                                            }}
+                                            aria-invalid={Boolean(cancellationErrors.date)}
+                                            className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                cancellationErrors.date ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-red-500'
+                                            }`}
                                         />
+                                        <FormFieldError message={cancellationErrors.date} />
                                     </div>
                                     
                                     <div>
@@ -1112,9 +1209,16 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                         <input
                                             type="time"
                                             value={lectureCancellationData.time}
-                                            onChange={(e) => setLectureCancellationData({...lectureCancellationData, time: e.target.value})}
-                                            className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setLectureCancellationData({...lectureCancellationData, time: e.target.value});
+                                                if (cancellationErrors.time) setCancellationErrors(prev => ({ ...prev, time: '' }));
+                                            }}
+                                            aria-invalid={Boolean(cancellationErrors.time)}
+                                            className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                cancellationErrors.time ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-red-500'
+                                            }`}
                                         />
+                                        <FormFieldError message={cancellationErrors.time} />
                                     </div>
                                 </div>
                                 
@@ -1126,8 +1230,14 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                         </label>
                                         <select
                                             value={lectureCancellationData.reason}
-                                            onChange={(e) => setLectureCancellationData({...lectureCancellationData, reason: e.target.value})}
-                                            className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                                            onChange={(e) => {
+                                                setLectureCancellationData({...lectureCancellationData, reason: e.target.value});
+                                                if (cancellationErrors.reason) setCancellationErrors(prev => ({ ...prev, reason: '' }));
+                                            }}
+                                            aria-invalid={Boolean(cancellationErrors.reason)}
+                                            className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent ${
+                                                cancellationErrors.reason ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-red-500'
+                                            }`}
                                         >
                                             <option value="">Select Reason</option>
                                             <option value="Medical Emergency">Medical Emergency</option>
@@ -1137,6 +1247,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                             <option value="Weather Conditions">Weather Conditions</option>
                                             <option value="Other">Other</option>
                                         </select>
+                                        <FormFieldError message={cancellationErrors.reason} />
                                     </div>
                                     
                                     <div>
@@ -1218,8 +1329,7 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
                                 <button
                                     type="button"
                                     onClick={handleLectureCancellation}
-                                    disabled={!lectureCancellationData.subject || !lectureCancellationData.teacher || !lectureCancellationData.date || !lectureCancellationData.time || !lectureCancellationData.reason}
-                                    className="px-6 py-3 bg-gradient-to-r from-red-600 to-orange-600 text-white rounded-lg hover:from-red-700 hover:to-orange-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg flex items-center gap-2"
+                                    className="px-6 py-3 bg-gradient-to-r from-red-600 to-orange-600 text-white rounded-lg hover:from-red-700 hover:to-orange-700 transition-all shadow-lg flex items-center gap-2"
                                 >
                                     <AlertTriangle className="w-4 h-4" />
                                     Send Cancellation Notice
@@ -1232,17 +1342,23 @@ const ClassTeacherView = ({ user, students, teachers, subjects, attendanceRecord
             
             {/* Notice Board */}
             <div className="mt-8">
-                <NoticeBoardSimple userRole="classTeacher" />
+                <Suspense fallback={<PageLoader compact />}>
+                    <NoticeBoardSimple userRole="classTeacher" />
+                </Suspense>
             </div>
             
             {/* Notification Component */}
-            <LectureCancellationNotification
-                isOpen={showNotifications}
-                onClose={() => setShowNotifications(false)}
-                notifications={notifications}
-                onMarkAsRead={handleMarkNotificationAsRead}
-                onDismiss={handleDismissNotification}
-            />
+            {showNotifications && (
+                <Suspense fallback={null}>
+                    <LectureCancellationNotification
+                        isOpen={showNotifications}
+                        onClose={() => setShowNotifications(false)}
+                        notifications={notifications}
+                        onMarkAsRead={handleMarkNotificationAsRead}
+                        onDismiss={handleDismissNotification}
+                    />
+                </Suspense>
+            )}
         </div>
     );
 };

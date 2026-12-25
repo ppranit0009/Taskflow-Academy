@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Users, BookOpen, Calendar, TrendingUp, Award, AlertCircle,
@@ -7,22 +7,43 @@ import {
     Database, Shield, Bell, LogOut, Edit, Trash2, Search, Filter,
     Download, Upload, ChevronDown, Menu, Home, UserPlus, School, Monitor, Cpu, HardDrive,
     Globe, Lock, Mail, Phone, MapPin, Star, TrendingDown, ArrowUp, ArrowDown,
-    RefreshCw, Save, Printer, Share2, Link2, Wifi, Battery, Cloud, Server
+    RefreshCw, Save, Printer, Share2, Link2, Wifi, Battery, Cloud, Server, Bug, Sliders
 } from 'lucide-react';
-import NoticeBoardSimple from './NoticeBoardSimple';
-import NoticeManagement from './NoticeManagement';
-import LectureCancellationNotification from './LectureCancellationNotification';
+import PageLoader from './PageLoader';
+import { useToast } from '../context/ToastContext';
+import { ERROR_CAPTURED_EVENT, getLocalTrackedErrors } from '../services/errorTracker';
+
+const NoticeBoardSimple = lazy(() => import('./NoticeBoardSimple'));
+const NoticeManagement = lazy(() => import('./NoticeManagement'));
+const LectureCancellationNotification = lazy(() => import('./LectureCancellationNotification'));
+const ErrorTrackingPanel = lazy(() => import('./AdminOperationsPanel').then((m) => ({ default: m.ErrorTrackingPanel })));
+const FeatureFlagsPanel = lazy(() => import('./AdminOperationsPanel').then((m) => ({ default: m.FeatureFlagsPanel })));
+const ServerHealthCard = lazy(() => import('./AdminOperationsPanel').then((m) => ({ default: m.ServerHealthCard })));
 
 const AdminView = ({ user, onLogout }) => {
+    const toast = useToast();
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [selectedUser, setSelectedUser] = useState(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [filterRole, setFilterRole] = useState('all');
     const [showCreateClassModal, setShowCreateClassModal] = useState(false);
-    const [notification, setNotification] = useState(null);
     const [showNotifications, setShowNotifications] = useState(false);
     const [notifications, setNotifications] = useState([]);
+    const [openErrorCount, setOpenErrorCount] = useState(
+        () => getLocalTrackedErrors().filter((e) => e.status === 'open').length
+    );
+
+    useEffect(() => {
+        const onCaptured = (ev) => {
+            setOpenErrorCount(getLocalTrackedErrors().filter((e) => e.status === 'open').length);
+            if (ev?.detail?.severity === 'critical') {
+                toast.error(`Captured error: ${ev.detail.message}`, { title: 'Admin Error Alert' });
+            }
+        };
+        window.addEventListener(ERROR_CAPTURED_EVENT, onCaptured);
+        return () => window.removeEventListener(ERROR_CAPTURED_EVENT, onCaptured);
+    }, [toast]);
 
     // Mock data (in real app, this would come from backend)
     const [users, setUsers] = useState([
@@ -70,6 +91,8 @@ const AdminView = ({ user, onLogout }) => {
         { id: 'classes', label: 'Class Management', icon: School },
         { id: 'notices', label: 'Notices', icon: Bell },
         { id: 'noticeManagement', label: 'Notice Management', icon: Edit },
+        { id: 'errorTracking', label: openErrorCount > 0 ? `Error Tracking (${openErrorCount})` : 'Error Tracking', icon: Bug },
+        { id: 'featureFlags', label: 'Feature Flags', icon: Sliders },
         { id: 'reports', label: 'Reports', icon: FileText },
         { id: 'logs', label: 'Activity Logs', icon: Activity }
     ];
@@ -84,18 +107,18 @@ const AdminView = ({ user, onLogout }) => {
     // Button handlers
     const handleCreateUser = () => {
         setShowCreateModal(true);
-        setNotification({ type: 'info', message: 'Create User modal opened' });
+        toast.info('Create User modal opened');
     };
 
     const handleEditUser = (user) => {
         setSelectedUser(user);
-        setNotification({ type: 'info', message: `Editing user: ${user.name}` });
+        toast.info(`Editing user: ${user.name}`);
     };
 
     const handleDeleteUser = (userId) => {
         if (window.confirm('Are you sure you want to delete this user?')) {
             setUsers(users.filter(u => u.id !== userId));
-            setNotification({ type: 'success', message: 'User deleted successfully' });
+            toast.success('User deleted successfully');
         }
     };
 
@@ -103,12 +126,12 @@ const AdminView = ({ user, onLogout }) => {
         setUsers(users.map(u => 
             u.id === userId ? { ...u, status: u.status === 'active' ? 'inactive' : 'active' } : u
         ));
-        setNotification({ type: 'success', message: 'User status updated' });
+        toast.success('User status updated');
     };
 
     const handleCreateClass = () => {
         setShowCreateClassModal(true);
-        setNotification({ type: 'info', message: 'Create Class modal opened' });
+        toast.info('Create Class modal opened');
     };
 
     // Notification handling functions
@@ -150,54 +173,26 @@ const AdminView = ({ user, onLogout }) => {
     }, []); // Empty dependency array means this runs only once
 
     const handleEditClass = (classId) => {
-        setNotification({ type: 'info', message: `Editing class: ${classId}` });
+        toast.info(`Editing class: ${classId}`);
     };
 
     const handleDeleteClass = (classId) => {
         if (window.confirm('Are you sure you want to delete this class?')) {
             setClasses(classes.filter(c => c.id !== classId));
-            setNotification({ type: 'success', message: 'Class deleted successfully' });
+            toast.success('Class deleted successfully');
         }
     };
 
     const handleGenerateReport = (reportType) => {
-        setNotification({ type: 'success', message: `${reportType} report generated successfully` });
+        toast.success(`${reportType} report generated successfully`);
     };
 
     const handleExportData = () => {
-        setNotification({ type: 'success', message: 'Data exported successfully' });
+        toast.success('Data exported successfully');
     };
-
-    // Clear notification after 3 seconds
-    useEffect(() => {
-        if (notification) {
-            const timer = setTimeout(() => {
-                setNotification(null);
-            }, 3000);
-            return () => clearTimeout(timer);
-        }
-    }, [notification]);
 
     return (
         <div className="space-y-6">
-            {/* Notification Display */}
-            {notification && (
-                <div className={`fixed top-4 right-4 z-50 p-4 rounded-lg shadow-lg border ${
-                    notification.type === 'success' ? 'bg-green-50 text-green-700 border-green-200' :
-                    notification.type === 'warning' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
-                    notification.type === 'error' ? 'bg-red-50 text-red-700 border-red-200' :
-                    'bg-blue-50 text-blue-700 border-blue-200'
-                }`}>
-                    <div className="flex items-center gap-2">
-                        {notification.type === 'success' && <CheckCircle className="w-5 h-5" />}
-                        {notification.type === 'warning' && <AlertCircle className="w-5 h-5" />}
-                        {notification.type === 'error' && <X className="w-5 h-5" />}
-                        {notification.type === 'info' && <Bell className="w-5 h-5" />}
-                        <span>{notification.message}</span>
-                    </div>
-                </div>
-            )}
-
             {/* Header */}
             <div className="bg-gradient-to-r from-purple-600 to-indigo-600 rounded-2xl p-8 text-white shadow-2xl">
                 <div className="flex items-center justify-between">
@@ -267,6 +262,11 @@ const AdminView = ({ user, onLogout }) => {
                         transition={{ duration: 0.3 }}
                         className="space-y-6"
                     >
+                        {/* System Health & Readiness */}
+                        <Suspense fallback={null}>
+                            <ServerHealthCard />
+                        </Suspense>
+
                         {/* System Stats Grid */}
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                             <div className="bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-900/20 dark:to-purple-800/20 rounded-xl p-6 border border-purple-200 dark:border-purple-800 shadow-lg hover:shadow-xl transition-shadow">
@@ -855,7 +855,9 @@ const AdminView = ({ user, onLogout }) => {
                         exit={{ opacity: 0, y: -20 }}
                         transition={{ duration: 0.3 }}
                     >
-                        <NoticeBoardSimple userRole="admin" />
+                        <Suspense fallback={<PageLoader compact />}>
+                            <NoticeBoardSimple userRole="admin" />
+                        </Suspense>
                     </motion.div>
                 )}
 
@@ -867,19 +869,53 @@ const AdminView = ({ user, onLogout }) => {
                         exit={{ opacity: 0, y: -20 }}
                         transition={{ duration: 0.3 }}
                     >
-                        <NoticeManagement />
+                        <Suspense fallback={<PageLoader compact />}>
+                            <NoticeManagement />
+                        </Suspense>
+                    </motion.div>
+                )}
+
+                {activeTab === 'errorTracking' && (
+                    <motion.div
+                        key="errorTracking"
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -20 }}
+                        transition={{ duration: 0.3 }}
+                    >
+                        <Suspense fallback={<PageLoader compact />}>
+                            <ErrorTrackingPanel />
+                        </Suspense>
+                    </motion.div>
+                )}
+
+                {activeTab === 'featureFlags' && (
+                    <motion.div
+                        key="featureFlags"
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -20 }}
+                        transition={{ duration: 0.3 }}
+                    >
+                        <Suspense fallback={<PageLoader compact />}>
+                            <FeatureFlagsPanel />
+                        </Suspense>
                     </motion.div>
                 )}
             </AnimatePresence>
         
         {/* Notification Component */}
-        <LectureCancellationNotification
-            isOpen={showNotifications}
-            onClose={() => setShowNotifications(false)}
-            notifications={notifications}
-            onMarkAsRead={handleMarkNotificationAsRead}
-            onDismiss={handleDismissNotification}
-        />
+        {showNotifications && (
+            <Suspense fallback={null}>
+                <LectureCancellationNotification
+                    isOpen={showNotifications}
+                    onClose={() => setShowNotifications(false)}
+                    notifications={notifications}
+                    onMarkAsRead={handleMarkNotificationAsRead}
+                    onDismiss={handleDismissNotification}
+                />
+            </Suspense>
+        )}
         </div>
     );
 };

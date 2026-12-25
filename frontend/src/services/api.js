@@ -1,4 +1,4 @@
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 // Generic API request function
 const apiRequest = async (endpoint, options = {}) => {
@@ -76,6 +76,48 @@ export const authAPI = {
 
   logout: () => {
     localStorage.removeItem('taskflow-token');
+  },
+
+  verifyTwoFactorLogin: async (tempToken, code) => {
+    const response = await apiRequest('/auth/2fa/verify-login', {
+      method: 'POST',
+      body: JSON.stringify({ tempToken, code }),
+    });
+
+    if (response.token) {
+      localStorage.setItem('taskflow-token', response.token);
+    }
+
+    return response;
+  },
+
+  getTwoFactorStatus: async () => {
+    return await apiRequest('/auth/2fa/status');
+  },
+
+  setupTwoFactor: async () => {
+    return await apiRequest('/auth/2fa/setup', { method: 'POST' });
+  },
+
+  enableTwoFactor: async (code) => {
+    return await apiRequest('/auth/2fa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  disableTwoFactor: async (password, code) => {
+    return await apiRequest('/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    });
+  },
+
+  regenerateBackupCodes: async (code) => {
+    return await apiRequest('/auth/2fa/backup-codes', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
   },
 };
 

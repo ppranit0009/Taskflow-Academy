@@ -1,39 +1,54 @@
-import React, { useState, useEffect } from 'react';
-import { Moon, Sun, GraduationCap, LogOut, Lock, User, AlertCircle, CheckCircle, Plus } from 'lucide-react';
-import StudentView from './components/StudentView';
-import TeacherView from './components/TeacherView';
-import ClassTeacherView from './components/ClassTeacherView';
-import AdminView from './components/AdminView';
-import StudentProfile from './components/StudentProfile';
-import TeacherProfile from './components/TeacherProfile';
-import RegistrationForm from './components/RegistrationForm';
-import ScheduleManager from './components/ScheduleManager';
-import { demoClasses } from './data/classData';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
+import { Moon, Sun, GraduationCap, LogOut, Lock, User, Plus, ShieldCheck, ShieldAlert, X } from 'lucide-react';
+import PageLoader from './components/PageLoader';
+import { FormErrorBanner, FormFieldError } from './components/FormFieldError';
+import { useToast } from './context/ToastContext';
+import { useFeatureFlags } from './context/FeatureFlagContext';
+import { getTwoFactorStatus } from './utils/totp';
+import { filterRecordsForUser } from './utils/userScope';
+import { IS_STAGING, getScopedEnvKey } from './utils/env';
+
+const StudentView = lazy(() => import('./components/StudentView'));
+const TeacherView = lazy(() => import('./components/TeacherView'));
+const ClassTeacherView = lazy(() => import('./components/ClassTeacherView'));
+const AdminView = lazy(() => import('./components/AdminView'));
+const StudentProfile = lazy(() => import('./components/StudentProfile'));
+const TeacherProfile = lazy(() => import('./components/TeacherProfile'));
+const RegistrationForm = lazy(() => import('./components/RegistrationForm'));
+const ScheduleManager = lazy(() => import('./components/ScheduleManager'));
+const TwoFactorChallenge = lazy(() => import('./components/TwoFactorChallenge'));
+const TwoFactorSetupModal = lazy(() => import('./components/TwoFactorSetupModal'));
 // Data will be fetched from backend API
 
 function App() {
-  // Initialize state from localStorage or defaults
+  // Initialize state from environment-scoped localStorage or defaults
   const [role, setRole] = useState(() => {
-    const saved = localStorage.getItem('taskflow-role');
+    const saved = localStorage.getItem(getScopedEnvKey('taskflow-role'));
     return saved || 'student';
   });
   const [darkMode, setDarkMode] = useState(() => {
-    const saved = localStorage.getItem('taskflow-darkMode');
+    const saved = localStorage.getItem(getScopedEnvKey('taskflow-darkMode'));
     return saved === 'true';
   });
   const [isLoggedIn, setIsLoggedIn] = useState(() => {
-    const saved = localStorage.getItem('taskflow-isLoggedIn');
+    const saved = localStorage.getItem(getScopedEnvKey('taskflow-isLoggedIn'));
     return saved === 'true';
   });
   const [activeUser, setActiveUser] = useState(() => {
-    const saved = localStorage.getItem('taskflow-activeUser');
+    const saved = localStorage.getItem(getScopedEnvKey('taskflow-activeUser'));
     return saved ? JSON.parse(saved) : null;
   });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [loginErrors, setLoginErrors] = useState({});
   const [showProfile, setShowProfile] = useState(false);
-  const [notification, setNotification] = useState(null);
+  const [pendingTwoFactor, setPendingTwoFactor] = useState(null);
+  const [showTwoFactorModal, setShowTwoFactorModal] = useState(false);
+  const [twoFactorStatus, setTwoFactorStatus] = useState(() => getTwoFactorStatus(activeUser?.id));
+  const [dismissed2faPrompt, setDismissed2faPrompt] = useState(false);
+  const toast = useToast();
+  const { isFeatureEnabled } = useFeatureFlags();
 
   // State for data management (will be fetched from API)
   const [studentList, setStudentList] = useState([
@@ -158,16 +173,6 @@ function App() {
   // Schedule Manager State
   const [showScheduleManager, setShowScheduleManager] = useState(false);
 
-  // Clear notification after 3 seconds
-  useEffect(() => {
-    if (notification) {
-      const timer = setTimeout(() => {
-        setNotification(null);
-      }, 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [notification]);
-
   // Toggle Dark Mode
   useEffect(() => {
     if (darkMode) {
@@ -175,29 +180,36 @@ function App() {
     } else {
       document.documentElement.classList.remove('dark');
     }
-    localStorage.setItem('taskflow-darkMode', darkMode.toString());
+    localStorage.setItem(getScopedEnvKey('taskflow-darkMode'), darkMode.toString());
   }, [darkMode]);
 
   // Save role to localStorage
   useEffect(() => {
-    localStorage.setItem('taskflow-role', role);
+    localStorage.setItem(getScopedEnvKey('taskflow-role'), role);
   }, [role]);
 
   // Save login state to localStorage
   useEffect(() => {
-    localStorage.setItem('taskflow-isLoggedIn', isLoggedIn.toString());
+    localStorage.setItem(getScopedEnvKey('taskflow-isLoggedIn'), isLoggedIn.toString());
   }, [isLoggedIn]);
 
   // Save active user to localStorage
   useEffect(() => {
+    const key = getScopedEnvKey('taskflow-activeUser');
     if (activeUser) {
-      localStorage.setItem('taskflow-activeUser', JSON.stringify(activeUser));
+      localStorage.setItem(key, JSON.stringify(activeUser));
     } else {
-      localStorage.removeItem('taskflow-activeUser');
+      localStorage.removeItem(key);
     }
   }, [activeUser]);
 
   const toggleTheme = () => setDarkMode(!darkMode);
+
+  // Keep 2FA status synced when activeUser changes
+  useEffect(() => {
+    setTwoFactorStatus(getTwoFactorStatus(activeUser?.id));
+    setDismissed2faPrompt(false);
+  }, [activeUser?.id]);
 
   // Handle Registration
   const handleRegister = (formData) => {
@@ -222,6 +234,7 @@ function App() {
       name: formData.name,
       email: formData.email,
       phone: formData.phone,
+      password: formData.password,
       ...formData.role === 'student' ? {
         classId: 'C101', // Default class
         progress: 0,
@@ -232,7 +245,7 @@ function App() {
         classId: 'C101', // Default assigned class
         department: 'Administration',
         avatar: formData.name.split(' ').map(n => n[0]).join('').toUpperCase(),
-        role: 'Class Teacher',
+        role: 'classTeacher',
         permissions: {
           viewAllSubjects: true,
           markAttendance: true,
@@ -242,6 +255,7 @@ function App() {
         }
       } : {
         department: 'General',
+        role: 'teacher',
         avatar: formData.name.split(' ').map(n => n[0]).join('').toUpperCase()
       }
     };
@@ -254,21 +268,62 @@ function App() {
       setTeacherList([...teacherList, newUser]);
     }
 
+    toast.success(`Account created! Your User ID is ${newId}.`, { title: 'Registration Complete' });
     return { success: true, id: newId };
+  };
+
+  const completeSignIn = (targetRole, targetUser) => {
+    setRole(targetRole);
+    setActiveUser(targetUser);
+    setIsLoggedIn(true);
+    setPendingTwoFactor(null);
+    setError('');
+    setUsername('');
+    setPassword('');
+    const welcomeText = targetRole === 'admin'
+      ? 'Welcome back, System Administrator!'
+      : `Welcome back, ${targetUser.name}!`;
+    toast.success(welcomeText);
+  };
+
+  const initiateLogin = (targetRole, targetUser) => {
+    const status = getTwoFactorStatus(targetUser.id);
+    if (isFeatureEnabled('twoFactorAuth') && status.enabled) {
+      setPendingTwoFactor({ role: targetRole, user: targetUser });
+      setError('');
+      setPassword('');
+      toast.info('Password verified. Enter your 2FA code to complete sign-in.', {
+        title: '2-Step Verification',
+      });
+      return;
+    }
+
+    completeSignIn(targetRole, targetUser);
   };
 
   // Handle Login
   const handleLogin = (e) => {
     e.preventDefault();
-    if (!username || !password) {
-      setError('Please enter both User ID and password');
+    const cleanUsername = username.trim();
+    const cleanPassword = password.trim();
+    const fieldErrors = {};
+
+    if (!cleanUsername) {
+      fieldErrors.username = 'User ID is required.';
+    }
+    if (!cleanPassword) {
+      fieldErrors.password = 'Password is required.';
+    }
+
+    if (Object.keys(fieldErrors).length > 0) {
+      setLoginErrors(fieldErrors);
+      const msg = 'Please fill in all required sign-in fields.';
+      setError(msg);
+      toast.warning(msg);
       return;
     }
 
-    // Check for whitespace issues
-    const cleanUsername = username.trim();
-    // In a real app, we would hash the password. For now, we accept '123' or the registered password.
-    const cleanPassword = password.trim();
+    setLoginErrors({});
 
     // Search in Students, Teachers, Class Teachers
     const student = studentList.find(s => s.id === cleanUsername);
@@ -279,8 +334,7 @@ function App() {
     const isAdmin = cleanUsername === 'PRANIT_ADMIN' && cleanPassword === 'pranit123';
 
     if (isAdmin) {
-      setRole('admin');
-      setActiveUser({
+      initiateLogin('admin', {
         id: 'PRANIT_ADMIN',
         name: 'Pranit Patil',
         email: 'admin@taskflow.academy',
@@ -295,110 +349,111 @@ function App() {
           canManageSettings: true
         }
       });
-      setIsLoggedIn(true);
-      setError('');
-      setUsername('');
-      setPassword('');
-      setNotification({
-        type: 'success',
-        message: 'Welcome back, System Administrator!'
-      });
       return;
     }
 
-    // Check student login
     if (student && (cleanPassword === '123' || cleanPassword === student.password)) {
-      setRole('student');
-      setActiveUser(student);
-      setIsLoggedIn(true);
-      setError('');
-      setUsername('');
-      setPassword('');
-      setNotification({
-        type: 'success',
-        message: `Welcome back, ${student.name}!`
-      });
+      initiateLogin('student', student);
       return;
     }
 
-    // Check teacher login
     if (teacher && (cleanPassword === '123' || cleanPassword === teacher.password)) {
-      setRole('teacher');
-      setActiveUser(teacher);
-      setIsLoggedIn(true);
-      setError('');
-      setUsername('');
-      setPassword('');
-      setNotification({
-        type: 'success',
-        message: `Welcome back, ${teacher.name}!`
-      });
+      initiateLogin('teacher', teacher);
       return;
     }
 
-    // Check class teacher login
     if (classTeacher && (cleanPassword === '123' || cleanPassword === classTeacher.password)) {
-      setRole('classTeacher');
-      setActiveUser(classTeacher);
-      setIsLoggedIn(true);
-      setError('');
-      setUsername('');
-      setPassword('');
-      setNotification({
-        type: 'success',
-        message: `Welcome back, ${classTeacher.name}!`
-      });
+      initiateLogin('classTeacher', classTeacher);
       return;
     }
 
     // Not found
     console.log(`Failed login attempt: ID=${cleanUsername}`); // Debugging
-    setError('User ID not found or incorrect password.');
+    const failedMsg = 'User ID not found or incorrect password.';
+    setError(failedMsg);
+    toast.error(failedMsg, { title: 'Sign In Failed' });
   };
 
   const handleLogout = () => {
     setIsLoggedIn(false);
     setRole(null);
     setActiveUser(null);
+    setPendingTwoFactor(null);
+    setShowTwoFactorModal(false);
     setUsername('');
     setPassword('');
     setError('');
     setShowProfile(false);
+    setShowScheduleManager(false);
+    toast.info('You have been logged out.');
+  };
+
+  const verifyCurrentUserPassword = (candidate) => {
+    if (!activeUser) return false;
+    const cleaned = String(candidate || '').trim();
+    if (activeUser.id === 'PRANIT_ADMIN') {
+      return cleaned === 'pranit123';
+    }
+    return cleaned === '123' || (activeUser.password && cleaned === activeUser.password);
   };
 
   // Handle Update Attendance (for teachers)
   const handleUpdateAttendance = (updatedRecord) => {
+    const scopedRecord = {
+      ...updatedRecord,
+      markedById: updatedRecord.markedById || activeUser?.id,
+    };
+
     // Check if record exists
-    const existingIndex = attendanceList.findIndex(r => r.id === updatedRecord.id);
+    const existingIndex = attendanceList.findIndex(r => r.id === scopedRecord.id);
 
     if (existingIndex >= 0) {
       // Update existing record
       setAttendanceList(prev =>
         prev.map(record =>
-          record.id === updatedRecord.id ? updatedRecord : record
+          record.id === scopedRecord.id ? scopedRecord : record
         )
       );
     } else {
       // Add new record
-      setAttendanceList(prev => [...prev, updatedRecord]);
+      setAttendanceList(prev => [...prev, scopedRecord]);
     }
 
-    setNotification({
-      type: 'success',
-      message: 'Attendance updated successfully!'
-    });
+    toast.success('Attendance updated successfully!');
   };
+
+  if (!isLoggedIn && pendingTwoFactor) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <TwoFactorChallenge
+          pendingUser={pendingTwoFactor.user}
+          onVerified={() => completeSignIn(pendingTwoFactor.role, pendingTwoFactor.user)}
+          onCancel={() => {
+            setPendingTwoFactor(null);
+            setPassword('');
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   if (!isLoggedIn) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 transition-colors px-4">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 transition-colors px-4">
+        {IS_STAGING && (
+          <div className="mb-4 px-4 py-2 rounded-full bg-amber-100 dark:bg-amber-900/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-bold uppercase tracking-wider">
+            Staging Environment — Tests Never Affect Live Users
+          </div>
+        )}
         <div className="bg-white dark:bg-slate-900 p-8 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md backdrop-blur-sm">
 
           {isRegistering ? (
-            <RegistrationForm
-              onRegister={handleRegister}
-              onBackToLogin={() => setIsRegistering(false)}
-            />
+            <Suspense fallback={<PageLoader />}>
+              <RegistrationForm
+                onRegister={handleRegister}
+                onBackToLogin={() => setIsRegistering(false)}
+              />
+            </Suspense>
           ) : (
             <>
               <div className="text-center mb-8">
@@ -409,13 +464,8 @@ function App() {
                 <p className="text-slate-500 dark:text-slate-400">Sign in to your account</p>
               </div>
 
-              <form onSubmit={handleLogin} className="space-y-4">
-                {error && (
-                  <div className="flex items-center p-3 text-sm text-red-600 bg-red-50 dark:bg-red-900/20 dark:text-red-400 rounded-lg border border-red-100 dark:border-red-900/30 animate-in fade-in slide-in-from-top-2">
-                    <AlertCircle className="w-4 h-4 mr-2 flex-shrink-0" />
-                    {error}
-                  </div>
-                )}
+              <form onSubmit={handleLogin} noValidate className="space-y-4">
+                <FormErrorBanner message={error} />
 
                 <div className="space-y-1">
                   <label className="text-sm font-medium text-slate-700 dark:text-slate-300">User ID</label>
@@ -426,11 +476,24 @@ function App() {
                     <input
                       type="text"
                       value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="block w-full pl-10 pr-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
+                      onChange={(e) => {
+                        setUsername(e.target.value);
+                        if (loginErrors.username || error) {
+                          setLoginErrors((prev) => ({ ...prev, username: '' }));
+                          setError('');
+                        }
+                      }}
+                      aria-invalid={Boolean(loginErrors.username)}
+                      aria-describedby={loginErrors.username ? 'login-username-error' : undefined}
+                      className={`block w-full pl-10 pr-3 py-2.5 border rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:border-transparent transition-all ${
+                        loginErrors.username
+                          ? 'border-red-500 focus:ring-red-500'
+                          : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                      }`}
                       placeholder="e.g. S1001 or T2001"
                     />
                   </div>
+                  <FormFieldError id="login-username-error" message={loginErrors.username} />
                 </div>
 
                 <div className="space-y-1">
@@ -442,11 +505,24 @@ function App() {
                     <input
                       type="password"
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="block w-full pl-10 pr-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (loginErrors.password || error) {
+                          setLoginErrors((prev) => ({ ...prev, password: '' }));
+                          setError('');
+                        }
+                      }}
+                      aria-invalid={Boolean(loginErrors.password)}
+                      aria-describedby={loginErrors.password ? 'login-password-error' : undefined}
+                      className={`block w-full pl-10 pr-3 py-2.5 border rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:border-transparent transition-all ${
+                        loginErrors.password
+                          ? 'border-red-500 focus:ring-red-500'
+                          : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                      }`}
                       placeholder="••••••••"
                     />
                   </div>
+                  <FormFieldError id="login-password-error" message={loginErrors.password} />
                 </div>
 
                 <button
@@ -501,27 +577,11 @@ function App() {
 
   return (
     <div className={`min-h-screen bg-slate-50 dark:bg-slate-950 transition-colors ${showProfile ? 'overflow-hidden' : ''}`}>
-      {/* Notification Toast */}
-      {notification && (
-        <div className="fixed top-6 right-6 z-[9999] animate-in slide-in-from-top-5 fade-in duration-300">
-          <div className={`flex items-center p-5 rounded-2xl shadow-2xl backdrop-blur-md border-2 min-w-[320px] ${notification.type === 'success'
-            ? 'bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/40 dark:to-teal-900/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 shadow-emerald-500/30'
-            : 'bg-gradient-to-r from-red-50 to-orange-50 dark:from-red-900/40 dark:to-orange-900/40 border-red-300 dark:border-red-700 text-red-800 dark:text-red-200 shadow-red-500/30'
-            }`}>
-            {notification.type === 'success' ? (
-              <div className="p-2 rounded-full bg-emerald-500 mr-4">
-                <CheckCircle className="w-6 h-6 text-white flex-shrink-0" />
-              </div>
-            ) : (
-              <div className="p-2 rounded-full bg-red-500 mr-4">
-                <AlertCircle className="w-6 h-6 text-white flex-shrink-0" />
-              </div>
-            )}
-            <span className="font-bold text-base">{notification.message}</span>
-          </div>
+      {IS_STAGING && (
+        <div className="bg-amber-500 text-slate-950 text-center py-1.5 px-4 text-xs font-bold tracking-wide">
+          STAGING ENVIRONMENT — Safe for testing; isolated from live users and production data
         </div>
       )}
-
       {/* Navigation Bar */}
       <nav className="sticky top-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-lg border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -558,6 +618,27 @@ function App() {
                 </button>
               )}
 
+              {isFeatureEnabled('twoFactorAuth') && (
+                <button
+                  onClick={() => setShowTwoFactorModal(true)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                    twoFactorStatus.enabled
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800'
+                      : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800'
+                  }`}
+                  title="Manage Two-Factor Authentication"
+                >
+                  {twoFactorStatus.enabled ? (
+                    <ShieldCheck className="w-4 h-4" />
+                  ) : (
+                    <ShieldAlert className="w-4 h-4" />
+                  )}
+                  <span className="hidden md:inline">
+                    {twoFactorStatus.enabled ? '2FA Protected' : 'Enable 2FA'}
+                  </span>
+                </button>
+              )}
+
               <button
                 onClick={toggleTheme}
                 className="p-2 rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 transition-colors"
@@ -590,76 +671,125 @@ function App() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {showScheduleManager ? (
-          <ScheduleManager user={activeUser} />
-        ) : role === 'admin' ? (
-          <AdminView
-            user={activeUser}
-            onLogout={handleLogout}
-          />
-        ) : role === 'student' ? (
-          <StudentView
-            user={activeUser}
-            attendanceRecords={attendanceList}
-            subjects={[]}
-            assignments={[]}
-            notices={[]}
-          />
-        ) : role === 'classTeacher' ? (
-          <ClassTeacherView
-            user={activeUser}
-            students={studentList}
-            teachers={teacherList}
-            subjects={mockSubjects}
-            attendanceRecords={attendanceList}
-            assignments={[]}
-            submissions={[]}
-            onUpdateAttendance={handleUpdateAttendance}
-            classes={[]}
-            notices={[]}
-          />
-        ) : (
-          <TeacherView
-            user={activeUser}
-            attendanceRecords={attendanceList}
-            onUpdateAttendance={handleUpdateAttendance}
-            subjects={[]}
-            notices={[]}
-            showCreateModal={showCreateAssignmentModal}
-            setShowCreateModal={setShowCreateAssignmentModal}
-          />
+        {isFeatureEnabled('twoFactorAuth') && !twoFactorStatus.enabled && !dismissed2faPrompt && (
+          <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex-shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                  Protect your account with Two-Factor Authentication (2FA)
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  Even if someone steals your password, they cannot sign in without your authenticator code.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={() => setShowTwoFactorModal(true)}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition-colors whitespace-nowrap"
+              >
+                Enable 2FA Now
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissed2faPrompt(true)}
+                className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100 dark:text-amber-400 dark:hover:bg-amber-900/40 transition-colors"
+                aria-label="Dismiss 2FA reminder"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         )}
+        <Suspense fallback={<PageLoader />}>
+          {showScheduleManager && role === 'admin' ? (
+            <ScheduleManager user={activeUser} />
+          ) : role === 'admin' ? (
+            <AdminView
+              user={activeUser}
+              onLogout={handleLogout}
+            />
+          ) : role === 'student' ? (
+            <StudentView
+              user={activeUser}
+              attendanceRecords={filterRecordsForUser(attendanceList, activeUser)}
+              subjects={[]}
+              assignments={[]}
+              submissions={[]}
+              notices={[]}
+            />
+          ) : role === 'classTeacher' ? (
+            (() => {
+              const scopedStudents = filterRecordsForUser(studentList, activeUser);
+              const scopedStudentIds = new Set(scopedStudents.map((s) => s.id));
+              const scopedAttendance = attendanceList.filter((r) => scopedStudentIds.has(r.studentId));
+              return (
+                <ClassTeacherView
+                  user={activeUser}
+                  students={scopedStudents}
+                  teachers={teacherList}
+                  subjects={mockSubjects}
+                  attendanceRecords={scopedAttendance}
+                  assignments={[]}
+                  submissions={[]}
+                  onUpdateAttendance={handleUpdateAttendance}
+                  classes={[]}
+                  notices={[]}
+                />
+              );
+            })()
+          ) : (
+            <TeacherView
+              user={activeUser}
+              attendanceRecords={filterRecordsForUser(attendanceList, { ...activeUser, role: 'teacher' }, { ownerIdField: 'markedById' })}
+              onUpdateAttendance={handleUpdateAttendance}
+              subjects={[]}
+              notices={[]}
+              showCreateModal={showCreateAssignmentModal}
+              setShowCreateModal={setShowCreateAssignmentModal}
+            />
+          )}
+        </Suspense>
       </main>
 
-      {/* Profile Modals - Passing dynamic lists if needed, but profiles usually show CURRENT user data or specific lists */}
-      {role === 'student' ? (
-        <StudentProfile
-          isOpen={showProfile}
-          onClose={() => setShowProfile(false)}
-          assignments={[]}
-          submissions={[]}
-          user={activeUser}
-        />
-      ) : role === 'classTeacher' ? (
-        <TeacherProfile
-          isOpen={showProfile}
-          onClose={() => setShowProfile(false)}
-          students={studentList}
-          classes={demoClasses}
-          assignments={[]}
-          submissions={[]}
-          user={activeUser}
-        />
-      ) : (
-        <TeacherProfile
-          isOpen={showProfile}
-          onClose={() => setShowProfile(false)}
-          students={studentList}
-          classes={demoClasses}
-          assignments={[]}
-          submissions={[]}
-          user={activeUser}
-        />
+      {/* Profile Modals - Load profile chunk & class data only when opened */}
+      {showProfile && (
+        <Suspense fallback={null}>
+          {role === 'student' ? (
+            <StudentProfile
+              isOpen={showProfile}
+              onClose={() => setShowProfile(false)}
+              assignments={[]}
+              submissions={[]}
+              user={activeUser}
+            />
+          ) : (
+            <TeacherProfile
+              isOpen={showProfile}
+              onClose={() => setShowProfile(false)}
+              students={role === 'classTeacher' ? filterRecordsForUser(studentList, activeUser) : []}
+              assignments={[]}
+              submissions={[]}
+              user={activeUser}
+            />
+          )}
+        </Suspense>
+      )}
+      {/* Two-Factor Security Setup Modal */}
+      {showTwoFactorModal && (
+        <Suspense fallback={null}>
+          <TwoFactorSetupModal
+            isOpen={showTwoFactorModal}
+            onClose={() => setShowTwoFactorModal(false)}
+            user={activeUser}
+            verifyPassword={verifyCurrentUserPassword}
+            onStatusChange={(nextStatus) => setTwoFactorStatus(nextStatus)}
+          />
+        </Suspense>
       )}
     </div>
   );

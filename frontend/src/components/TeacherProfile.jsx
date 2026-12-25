@@ -1,8 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { User, X, Users, TrendingUp, AlertTriangle, ChevronDown, Mail, ArrowLeft, CheckCircle, Clock } from 'lucide-react';
+import { demoClasses } from '../data/classData';
+import { useToast } from '../context/ToastContext';
 
 const TeacherProfile = ({ isOpen, onClose, students = [], classes = [], assignments = [], submissions = [], user }) => {
-    const [selectedClassId, setSelectedClassId] = useState(classes?.[0]?.id || '');
+    const toast = useToast();
+    const effectiveClasses = classes?.length > 0 ? classes : demoClasses;
+    const [selectedClassId, setSelectedClassId] = useState(effectiveClasses?.[0]?.id || '');
     const [selectedStudent, setSelectedStudent] = useState(null);
     const [reportSent, setReportSent] = useState(false);
 
@@ -12,7 +16,7 @@ const TeacherProfile = ({ isOpen, onClose, students = [], classes = [], assignme
 
     if (!isOpen) return null;
 
-    const currentClass = classes.find(c => c.id === selectedClassId);
+    const currentClass = effectiveClasses.find(c => c.id === selectedClassId);
 
     // Calculate class stats
     const totalStudents = filteredStudents.length;
@@ -24,6 +28,7 @@ const TeacherProfile = ({ isOpen, onClose, students = [], classes = [], assignme
     const handleSendReport = () => {
         // Simulate API call
         setReportSent(true);
+        toast.success('Progress report sent to student & parent!');
         setTimeout(() => {
             setReportSent(false);
             // Optionally close student view or show persistent success message
@@ -198,7 +203,7 @@ const TeacherProfile = ({ isOpen, onClose, students = [], classes = [], assignme
                                         onChange={(e) => setSelectedClassId(e.target.value)}
                                         className="w-full appearance-none bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-4 py-3 pr-10 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium cursor-pointer"
                                     >
-                                        {classes.map(cls => (
+                                        {effectiveClasses.map(cls => (
                                             <option key={cls.id} value={cls.id}>{cls.name} ({cls.section})</option>
                                         ))}
                                     </select>

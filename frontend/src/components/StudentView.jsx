@@ -1,15 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { Plus, Search, FileText, CheckCircle, Clock, BarChart3, BrainCircuit, Sparkles, X, ChevronRight, Linkedin, MessageSquare, Calendar, BookOpen, User, GraduationCap, AlertCircle, Users, LogOut, Moon, Sun, Eye, Settings, Home, Bell, AlertTriangle, Zap, Mail, Phone } from 'lucide-react';
-import FocusZone from './FocusZone';
-import StudentProfile from './StudentProfile';
-import AttendanceMarker from './AttendanceMarker';
-import AssignmentDashboard from './AssignmentDashboard';
-import NoticeBoardSimple from './NoticeBoardSimple';
-import JoinClassPage from './JoinClassPage';
-import EmergencyTimetable, { EMERGENCY_TIMETABLE_KEY } from './EmergencyTimetable';
+import { EMERGENCY_TIMETABLE_KEY } from '../constants/storageKeys';
+import PageLoader from './PageLoader';
+import { FormErrorBanner, FormFieldError } from './FormFieldError';
+import { useToast } from '../context/ToastContext';
+import { useFeatureFlags } from '../context/FeatureFlagContext';
+import { filterRecordsForUser, getUserScopedKey } from '../utils/userScope';
+
+const AttendanceMarker = lazy(() => import('./AttendanceMarker'));
+const AssignmentDashboard = lazy(() => import('./AssignmentDashboard'));
+const NoticeBoardSimple = lazy(() => import('./NoticeBoardSimple'));
+const JoinClassPage = lazy(() => import('./JoinClassPage'));
+const EmergencyTimetable = lazy(() => import('./EmergencyTimetable'));
 // Data will be fetched from backend API
 
-const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [], notices = [] }) => {
+const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [], submissions = [], notices = [] }) => {
+  const toast = useToast();
+  const { isFeatureEnabled } = useFeatureFlags();
+  const canJoinClass = isFeatureEnabled('studentClassJoin');
+  const canUseEmergencyTimetable = isFeatureEnabled('aiSubstituteAgent');
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [profileData, setProfileData] = useState({
     email: user?.email || '',
@@ -18,15 +27,23 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
   });
   const [errors, setErrors] = useState({});
   
-  // Class joining state
+  // Class joining state (scoped strictly to the logged-in student ID)
   const [activeTab, setActiveTab] = useState(() => {
-    const saved = localStorage.getItem('taskflow-studentActiveTab');
+    const saved = localStorage.getItem(getUserScopedKey('taskflow-studentActiveTab', user?.id));
     return saved || 'overview';
   });
   const [showJoinClassPage, setShowJoinClassPage] = useState(false);
   const [hasEmergencyTimetable, setHasEmergencyTimetable] = useState(false);
   const [joinClassCode, setJoinClassCode] = useState('');
-  const [enrolledClasses, setEnrolledClasses] = useState([]);
+  const [joinClassError, setJoinClassError] = useState('');
+  const [enrolledClasses, setEnrolledClasses] = useState(() => {
+    try {
+      const saved = localStorage.getItem(getUserScopedKey('taskflow-studentEnrolledClasses', user?.id));
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const [searchQuery, setSearchQuery] = useState('');
   
   // Mock available classes (in real app, this would come from backend)
@@ -88,29 +105,39 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
 
   const tabs = [
     { id: 'overview', label: 'Overview', icon: FileText },
-    { id: 'joinClass', label: 'Join Class', icon: Plus },
+    ...(canJoinClass ? [{ id: 'joinClass', label: 'Join Class', icon: Plus }] : []),
     { id: 'myClasses', label: 'My Classes', icon: BookOpen },
     { id: 'notices', label: 'Notices', icon: Bell },
-    { id: 'emergencyTimetable', label: 'Emergency Timetable', icon: AlertTriangle, emergency: true },
+    ...(canUseEmergencyTimetable ? [{ id: 'emergencyTimetable', label: 'Emergency Timetable', icon: AlertTriangle, emergency: true }] : []),
     ...(enrolledClasses.length > 0 ? [
       { id: 'assignments', label: 'Assignments', icon: FileText },
       { id: 'attendance', label: 'Attendance', icon: Clock }
     ] : [])
   ];
 
-  // Check if profile is complete on component mount
   useEffect(() => {
-    // In a real app, you would check this from the user's profile data
-    const isProfileComplete = localStorage.getItem('isProfileComplete') === 'true';
-    if (!isProfileComplete) {
-      setShowProfileModal(true);
+    if ((activeTab === 'joinClass' || showJoinClassPage) && !canJoinClass) {
+      setShowJoinClassPage(false);
+      setActiveTab('overview');
+    } else if (activeTab === 'emergencyTimetable' && !canUseEmergencyTimetable) {
+      setActiveTab('overview');
     }
-  }, []);
+  }, [activeTab, showJoinClassPage, canJoinClass, canUseEmergencyTimetable]);
 
-  // Save activeTab to localStorage
+  // Check if profile is complete on component mount (scoped per user ID)
   useEffect(() => {
-    localStorage.setItem('taskflow-studentActiveTab', activeTab);
-  }, [activeTab]);
+    const isProfileComplete = localStorage.getItem(getUserScopedKey('isProfileComplete', user?.id)) === 'true';
+    setShowProfileModal(!isProfileComplete);
+  }, [user?.id]);
+
+  // Save activeTab & enrolledClasses scoped per user ID
+  useEffect(() => {
+    localStorage.setItem(getUserScopedKey('taskflow-studentActiveTab', user?.id), activeTab);
+  }, [activeTab, user?.id]);
+
+  useEffect(() => {
+    localStorage.setItem(getUserScopedKey('taskflow-studentEnrolledClasses', user?.id), JSON.stringify(enrolledClasses));
+  }, [enrolledClasses, user?.id]);
 
   
   const validateForm = () => {
@@ -140,24 +167,39 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
 
   // Class joining functions
   const handleJoinClass = () => {
-    const classToJoin = availableClasses.find(c => c.classCode === joinClassCode.toUpperCase());
+    const cleanedCode = joinClassCode.trim().toUpperCase();
+    if (!cleanedCode) {
+      const msg = 'Please enter a class code.';
+      setJoinClassError(msg);
+      toast.warning(msg);
+      return;
+    }
+
+    const classToJoin = availableClasses.find(c => c.classCode === cleanedCode);
     
     if (classToJoin) {
       if (classToJoin.currentStudents >= classToJoin.maxStudents) {
-        alert('This class is already full!');
+        const msg = 'This class is already full!';
+        setJoinClassError(msg);
+        toast.warning(msg);
         return;
       }
       
       if (enrolledClasses.find(c => c.id === classToJoin.id)) {
-        alert('You are already enrolled in this class!');
+        const msg = 'You are already enrolled in this class.';
+        setJoinClassError(msg);
+        toast.info(msg);
         return;
       }
       
       setEnrolledClasses([...enrolledClasses, { ...classToJoin, enrolledAt: new Date().toISOString() }]);
       setJoinClassCode('');
-      alert(`Successfully joined ${classToJoin.name}!`);
+      setJoinClassError('');
+      toast.success(`Successfully joined ${classToJoin.name}!`);
     } else {
-      alert('Invalid class code. Please check and try again.');
+      const msg = 'Invalid class code. Please check and try again.';
+      setJoinClassError(msg);
+      toast.error(msg);
     }
   };
 
@@ -165,6 +207,7 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
     const classToLeave = enrolledClasses.find(c => c.id === classId);
     if (classToLeave && window.confirm(`Are you sure you want to leave ${classToLeave.name}?`)) {
       setEnrolledClasses(enrolledClasses.filter(c => c.id !== classId));
+      toast.info(`You left ${classToLeave.name}.`);
     }
   };
 
@@ -180,15 +223,17 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
     setEnrolledClasses([...enrolledClasses, joinedClass]);
     setShowJoinClassPage(false);
     setActiveTab('myClasses');
+    toast.success(`Joined ${joinedClass.name} successfully!`);
   };
 
   const handleProfileSubmit = (e) => {
     e.preventDefault();
     if (validateForm()) {
-      // In a real app, you would save this to your backend
-      localStorage.setItem('isProfileComplete', 'true');
+      localStorage.setItem(getUserScopedKey('isProfileComplete', user?.id), 'true');
       setShowProfileModal(false);
-      // You might want to update the user's profile in your state/context here
+      toast.success('Profile completed successfully!');
+    } else {
+      toast.error('Please fix the highlighted profile fields.');
     }
   };
 
@@ -198,6 +243,9 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
       ...prev,
       [name]: value
     }));
+    if (errors[name]) {
+      setErrors(prev => ({ ...prev, [name]: '' }));
+    }
   };
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -225,6 +273,7 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
         setTimeout(() => {
           setShowUploadModal(false);
           setIsUploading(false);
+          toast.success('Assignment uploaded successfully!');
           // In a real app, we'd update state here
         }, 500);
       }
@@ -252,7 +301,10 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
             Please complete your profile to access all features. This information helps us keep your account secure.
           </p>
 
-          <form onSubmit={handleProfileSubmit} className="space-y-4">
+          <form onSubmit={handleProfileSubmit} noValidate className="space-y-4">
+            <FormErrorBanner
+              message={Object.values(errors).some(Boolean) ? 'Please correct the highlighted fields below.' : ''}
+            />
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Email Address
@@ -267,11 +319,12 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
                   name="email"
                   value={profileData.email}
                   onChange={handleInputChange}
-                  className={`pl-10 w-full rounded-lg border ${errors.email ? 'border-red-500' : 'border-slate-300 dark:border-slate-600'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent`}
+                  aria-invalid={Boolean(errors.email)}
+                  className={`pl-10 pr-3 py-2 w-full rounded-lg border ${errors.email ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent`}
                   placeholder="your.email@example.com"
                 />
               </div>
-              {errors.email && <p className="mt-1 text-sm text-red-500">{errors.email}</p>}
+              <FormFieldError message={errors.email} />
             </div>
 
             <div>
@@ -288,12 +341,13 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
                   name="recoveryNumber"
                   value={profileData.recoveryNumber}
                   onChange={handleInputChange}
-                  className={`pl-10 w-full rounded-lg border ${errors.recoveryNumber ? 'border-red-500' : 'border-slate-300 dark:border-slate-600'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent`}
+                  aria-invalid={Boolean(errors.recoveryNumber)}
+                  className={`pl-10 pr-3 py-2 w-full rounded-lg border ${errors.recoveryNumber ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent`}
                   placeholder="1234567890"
                 />
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">We'll use this to help you recover your account if needed</p>
-              {errors.recoveryNumber && <p className="mt-1 text-sm text-red-500">{errors.recoveryNumber}</p>}
+              <FormFieldError message={errors.recoveryNumber} />
             </div>
 
             <div>
@@ -310,103 +364,12 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
                   name="linkedinProfile"
                   value={profileData.linkedinProfile}
                   onChange={handleInputChange}
-                  className={`pl-10 w-full rounded-lg border ${errors.linkedinProfile ? 'border-red-500' : 'border-slate-300 dark:border-slate-600'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent`}
+                  aria-invalid={Boolean(errors.linkedinProfile)}
+                  className={`pl-10 pr-3 py-2 w-full rounded-lg border ${errors.linkedinProfile ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent`}
                   placeholder="https://linkedin.com/in/username"
                 />
               </div>
-              {errors.linkedinProfile && <p className="mt-1 text-sm text-red-500">{errors.linkedinProfile}</p>}
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="submit"
-                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-              >
-                Complete Profile
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  // Render profile completion modal if needed
-  if (showProfileModal) {
-    return (
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-        <div className="bg-white dark:bg-slate-800 rounded-2xl p-6 w-full max-w-md">
-          <div className="flex justify-between items-center mb-4">
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">Complete Your Profile</h2>
-          </div>
-
-          <p className="text-slate-600 dark:text-slate-300 mb-6">
-            Please complete your profile to access all features. This information helps us keep your account secure.
-          </p>
-
-          <form onSubmit={handleProfileSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Email Address
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Mail className="h-5 w-5 text-slate-400" />
-                </div>
-                <input
-                  type="email"
-                  id="email"
-                  name="email"
-                  value={profileData.email}
-                  onChange={handleInputChange}
-                  className={`pl-10 w-full rounded-lg border ${errors.email ? 'border-red-500' : 'border-slate-300 dark:border-slate-600'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent`}
-                  placeholder="your.email@example.com"
-                />
-              </div>
-              {errors.email && <p className="mt-1 text-sm text-red-500">{errors.email}</p>}
-            </div>
-
-            <div>
-              <label htmlFor="recoveryNumber" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Recovery Phone Number
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Phone className="h-5 w-5 text-slate-400" />
-                </div>
-                <input
-                  type="tel"
-                  id="recoveryNumber"
-                  name="recoveryNumber"
-                  value={profileData.recoveryNumber}
-                  onChange={handleInputChange}
-                  className={`pl-10 w-full rounded-lg border ${errors.recoveryNumber ? 'border-red-500' : 'border-slate-300 dark:border-slate-600'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent`}
-                  placeholder="1234567890"
-                />
-              </div>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">We'll use this to help you recover your account if needed</p>
-              {errors.recoveryNumber && <p className="mt-1 text-sm text-red-500">{errors.recoveryNumber}</p>}
-            </div>
-
-            <div>
-              <label htmlFor="linkedinProfile" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                LinkedIn Profile URL
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Linkedin className="h-5 w-5 text-slate-400" />
-                </div>
-                <input
-                  type="url"
-                  id="linkedinProfile"
-                  name="linkedinProfile"
-                  value={profileData.linkedinProfile}
-                  onChange={handleInputChange}
-                  className={`pl-10 w-full rounded-lg border ${errors.linkedinProfile ? 'border-red-500' : 'border-slate-300 dark:border-slate-600'} bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent`}
-                  placeholder="https://linkedin.com/in/username"
-                />
-              </div>
-              {errors.linkedinProfile && <p className="mt-1 text-sm text-red-500">{errors.linkedinProfile}</p>}
+              <FormFieldError message={errors.linkedinProfile} />
             </div>
 
             <div className="pt-2">
@@ -427,15 +390,17 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
   console.log('Rendering StudentView - showJoinClassPage:', showJoinClassPage, 'activeTab:', activeTab);
   return (
     <>
-      {showJoinClassPage ? (
-        <JoinClassPage
-          user={user}
-          onClassJoined={handleClassJoinedFromPage}
-          onNavigateBack={() => {
-                  setShowJoinClassPage(false);
-                  setActiveTab('overview'); // Reset to overview when navigating back
-                }}
-        />
+      {showJoinClassPage && canJoinClass ? (
+        <Suspense fallback={<PageLoader />}>
+          <JoinClassPage
+            user={user}
+            onClassJoined={handleClassJoinedFromPage}
+            onNavigateBack={() => {
+                    setShowJoinClassPage(false);
+                    setActiveTab('overview'); // Reset to overview when navigating back
+                  }}
+          />
+        </Suspense>
       ) : (
         <div className="space-y-6 p-4 md:p-6">
           {/* Header Section */}
@@ -545,13 +510,19 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
                 <p className="text-lg text-slate-600 dark:text-slate-400 mb-6">
                   You need to join at least one class to access assignments, attendance, and other features.
                 </p>
-                <button
-                  onClick={() => setShowJoinClassPage(true)}
-                  className="px-8 py-3 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-xl hover:from-blue-700 hover:to-cyan-700 transition-all shadow-lg font-semibold text-lg"
-                >
-                  <Plus className="w-5 h-5 mr-2" />
-                  Join Your First Class
-                </button>
+                {canJoinClass ? (
+                  <button
+                    onClick={() => setShowJoinClassPage(true)}
+                    className="px-8 py-3 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-xl hover:from-blue-700 hover:to-cyan-700 transition-all shadow-lg font-semibold text-lg"
+                  >
+                    <Plus className="w-5 h-5 mr-2" />
+                    Join Your First Class
+                  </button>
+                ) : (
+                  <p className="inline-block px-4 py-2 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-200 text-sm font-medium">
+                    Self-service class joining is temporarily paused by administrator.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -596,7 +567,7 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
         </div>
       )}
 
-      {activeTab === 'joinClass' && (
+      {activeTab === 'joinClass' && canJoinClass && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-lg">
           <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6 flex items-center gap-2">
             <Plus className="w-6 h-6 text-blue-500" />
@@ -610,19 +581,28 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
               <input
                 type="text"
                 value={joinClassCode}
-                onChange={(e) => setJoinClassCode(e.target.value)}
+                onChange={(e) => {
+                  setJoinClassCode(e.target.value);
+                  if (joinClassError) setJoinClassError('');
+                }}
+                aria-invalid={Boolean(joinClassError)}
                 placeholder="Enter class code (e.g., MATH101)"
-                className="flex-1 px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-center text-lg"
+                className={`flex-1 px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:border-transparent font-mono text-center text-lg ${
+                  joinClassError
+                    ? 'border-red-500 focus:ring-red-500'
+                    : 'border-slate-300 dark:border-slate-600 focus:ring-blue-500'
+                }`}
                 maxLength={10}
               />
               <button
+                type="button"
                 onClick={handleJoinClass}
-                disabled={!joinClassCode}
-                className="px-8 py-3 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-lg hover:from-blue-700 hover:to-cyan-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg font-semibold"
+                className="px-8 py-3 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-lg hover:from-blue-700 hover:to-cyan-700 transition-all shadow-lg font-semibold"
               >
                 Join Class
               </button>
             </div>
+            <FormFieldError message={joinClassError} />
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-3">
               Get the class code from your teacher to join their class
             </p>
@@ -766,12 +746,14 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
             <div className="text-center py-12">
               <BookOpen className="w-16 h-16 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
               <p className="text-slate-600 dark:text-slate-400 mb-4">You haven't joined any classes yet</p>
-              <button
-                onClick={() => setActiveTab('joinClass')}
-                className="px-6 py-2 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-lg hover:from-blue-700 hover:to-cyan-700 transition-all"
-              >
-                Browse Classes
-              </button>
+              {canJoinClass && (
+                <button
+                  onClick={() => setActiveTab('joinClass')}
+                  className="px-6 py-2 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-lg hover:from-blue-700 hover:to-cyan-700 transition-all"
+                >
+                  Browse Classes
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -780,28 +762,34 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
       {/* Keep existing components for other tabs */}
       {activeTab === 'assignments' && (
         <div className="space-y-6">
-          <AssignmentDashboard
-            assignments={assignments}
-            subjects={subjects}
-            user={user}
-            submissions={submissions}
-          />
+          <Suspense fallback={<PageLoader compact />}>
+            <AssignmentDashboard
+              assignments={assignments}
+              subjects={subjects}
+              user={user}
+              submissions={filterRecordsForUser(submissions, user)}
+            />
+          </Suspense>
         </div>
       )}
 
       {activeTab === 'attendance' && (
-        <AttendanceMarker
-          user={user}
-          attendanceRecords={attendanceRecords || []}
-          subjects={subjects}
-        />
+        <Suspense fallback={<PageLoader compact />}>
+          <AttendanceMarker
+            user={user}
+            attendanceRecords={filterRecordsForUser(attendanceRecords, user)}
+            subjects={subjects}
+          />
+        </Suspense>
       )}
 
       {activeTab === 'notices' && (
-        <NoticeBoardSimple userRole="student" />
+        <Suspense fallback={<PageLoader compact />}>
+          <NoticeBoardSimple userRole="student" />
+        </Suspense>
       )}
 
-      {activeTab === 'emergencyTimetable' && (
+      {activeTab === 'emergencyTimetable' && canUseEmergencyTimetable && (
         <div className="space-y-4">
           {/* Emergency Timetable Header */}
           <div className={`rounded-2xl p-6 text-white shadow-xl ${
@@ -828,7 +816,9 @@ const StudentView = ({ user, attendanceRecords, subjects = [], assignments = [],
               </div>
             </div>
           </div>
-          <EmergencyTimetable userRole="student" />
+          <Suspense fallback={<PageLoader compact />}>
+            <EmergencyTimetable userRole="student" />
+          </Suspense>
         </div>
       )}
 

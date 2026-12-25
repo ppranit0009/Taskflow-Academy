@@ -7,10 +7,28 @@ import {
     BookOpen, TrendingUp, BarChart3
 } from 'lucide-react';
 import { EMERGENCY_TIMETABLE_KEY } from './EmergencyTimetable';
+import { FormErrorBanner, FormFieldError } from './FormFieldError';
+import { useToast } from '../context/ToastContext';
+import { filterRecordsForUser, getUserScopedKey } from '../utils/userScope';
 
 const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => {
+    const toast = useToast();
+    const [leaveErrors, setLeaveErrors] = useState({});
     const [activeTab, setActiveTab] = useState('apply');
-    const [leaveRequests, setLeaveRequests] = useState([]);
+    const [leaveRequests, setLeaveRequests] = useState(() => {
+        try {
+            const saved = localStorage.getItem(getUserScopedKey('taskflow-leaveRequests', user?.id));
+            const parsed = saved ? JSON.parse(saved) : [];
+            return filterRecordsForUser(parsed, user, { ownerIdField: 'teacherId' });
+        } catch {
+            return [];
+        }
+    });
+
+    useEffect(() => {
+        const scoped = filterRecordsForUser(leaveRequests, user, { ownerIdField: 'teacherId' });
+        localStorage.setItem(getUserScopedKey('taskflow-leaveRequests', user?.id), JSON.stringify(scoped));
+    }, [leaveRequests, user]);
     const [substituteSuggestions, setSubstituteSuggestions] = useState([]);
     const [showSubstituteModal, setShowSubstituteModal] = useState(false);
     const [selectedLeaveRequest, setSelectedLeaveRequest] = useState(null);
@@ -204,6 +222,7 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
         localStorage.setItem(EMERGENCY_TIMETABLE_KEY, JSON.stringify(generatedTimetable));
         setTimetablePublished(true);
         setActiveAlarm(`🚨 Emergency timetable published! Students on the portal can now see the updated schedule.`);
+        toast.success('Emergency timetable published to students!');
         setTimeout(() => setActiveAlarm(null), 8000);
     };
 
@@ -324,7 +343,29 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
         return Math.floor(Math.random() * 100);
     };
 
+    const validateLeaveForm = () => {
+        const errs = {};
+        if (!leaveFormData.leaveType) errs.leaveType = 'Please select a leave type.';
+        if (!leaveFormData.startDate) errs.startDate = 'Start date is required.';
+        if (!leaveFormData.endDate) {
+            errs.endDate = 'End date is required.';
+        } else if (leaveFormData.startDate && leaveFormData.endDate < leaveFormData.startDate) {
+            errs.endDate = 'End date cannot be earlier than start date.';
+        }
+        if (!leaveFormData.reason.trim()) {
+            errs.reason = 'Please provide a reason for your leave request.';
+        }
+        setLeaveErrors(errs);
+        return Object.keys(errs).length === 0;
+    };
+
     const handleSubmitLeave = async () => {
+        if (!validateLeaveForm()) {
+            toast.warning('Please fix the highlighted leave request fields.');
+            return;
+        }
+        setLeaveErrors({});
+
         const newLeaveRequest = {
             id: `leave-${Date.now()}`,
             ...leaveFormData,
@@ -380,8 +421,7 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
             status: 'pending'
         };
 
-        console.log('Sending substitute notification:', notification);
-        alert(`Substitute request sent to ${substitute.name}!`);
+        toast.success(`Substitute request sent to ${substitute.name}!`);
         
         setShowSubstituteModal(false);
     };
@@ -480,6 +520,12 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
                             Apply for Leave
                         </h3>
 
+                        {Object.keys(leaveErrors).length > 0 && (
+                            <div className="mb-6">
+                                <FormErrorBanner message="Please complete the required leave fields highlighted below." />
+                            </div>
+                        )}
+
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                             {/* Left Column */}
                             <div className="space-y-4">
@@ -489,14 +535,21 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
                                     </label>
                                     <select
                                         value={leaveFormData.leaveType}
-                                        onChange={(e) => setLeaveFormData({...leaveFormData, leaveType: e.target.value})}
-                                        className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                                        onChange={(e) => {
+                                            setLeaveFormData({...leaveFormData, leaveType: e.target.value});
+                                            if (leaveErrors.leaveType) setLeaveErrors(prev => ({ ...prev, leaveType: '' }));
+                                        }}
+                                        aria-invalid={Boolean(leaveErrors.leaveType)}
+                                        className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 ${
+                                            leaveErrors.leaveType ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                                        }`}
                                     >
                                         <option value="">Select Leave Type</option>
                                         {leaveTypes.map(type => (
                                             <option key={type.id} value={type.id}>{type.label}</option>
                                         ))}
                                     </select>
+                                    <FormFieldError message={leaveErrors.leaveType} />
                                     {leaveFormData.leaveType && (
                                         <p className="mt-1 text-xs text-slate-500">
                                             {leaveTypes.find(t => t.id === leaveFormData.leaveType)?.description}
@@ -512,9 +565,18 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
                                         <input
                                             type="date"
                                             value={leaveFormData.startDate}
-                                            onChange={(e) => setLeaveFormData({...leaveFormData, startDate: e.target.value})}
-                                            className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                                            onChange={(e) => {
+                                                setLeaveFormData({...leaveFormData, startDate: e.target.value});
+                                                if (leaveErrors.startDate || leaveErrors.endDate) {
+                                                    setLeaveErrors(prev => ({ ...prev, startDate: '', endDate: '' }));
+                                                }
+                                            }}
+                                            aria-invalid={Boolean(leaveErrors.startDate)}
+                                            className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 ${
+                                                leaveErrors.startDate ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                                            }`}
                                         />
+                                        <FormFieldError message={leaveErrors.startDate} />
                                     </div>
                                     <div>
                                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
@@ -523,10 +585,17 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
                                         <input
                                             type="date"
                                             value={leaveFormData.endDate}
-                                            onChange={(e) => setLeaveFormData({...leaveFormData, endDate: e.target.value})}
+                                            onChange={(e) => {
+                                                setLeaveFormData({...leaveFormData, endDate: e.target.value});
+                                                if (leaveErrors.endDate) setLeaveErrors(prev => ({ ...prev, endDate: '' }));
+                                            }}
                                             min={leaveFormData.startDate}
-                                            className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                                            aria-invalid={Boolean(leaveErrors.endDate)}
+                                            className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 ${
+                                                leaveErrors.endDate ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                                            }`}
                                         />
+                                        <FormFieldError message={leaveErrors.endDate} />
                                     </div>
                                 </div>
 
@@ -536,11 +605,18 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
                                     </label>
                                     <textarea
                                         value={leaveFormData.reason}
-                                        onChange={(e) => setLeaveFormData({...leaveFormData, reason: e.target.value})}
+                                        onChange={(e) => {
+                                            setLeaveFormData({...leaveFormData, reason: e.target.value});
+                                            if (leaveErrors.reason) setLeaveErrors(prev => ({ ...prev, reason: '' }));
+                                        }}
                                         rows={4}
-                                        className="w-full px-4 py-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 resize-none"
+                                        aria-invalid={Boolean(leaveErrors.reason)}
+                                        className={`w-full px-4 py-3 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 resize-none ${
+                                            leaveErrors.reason ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                                        }`}
                                         placeholder="Please provide detailed reason for your leave request..."
                                     />
+                                    <FormFieldError message={leaveErrors.reason} />
                                 </div>
 
                                 <div>
@@ -644,20 +720,23 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
                         <div className="flex justify-end gap-4 mt-8 pt-6 border-t border-slate-200 dark:border-slate-700">
                             <button
                                 type="button"
-                                onClick={() => setLeaveFormData({
-                                    teacherId: user.id,
-                                    teacherName: user.name,
-                                    leaveType: '',
-                                    startDate: '',
-                                    endDate: '',
-                                    reason: '',
-                                    emergencyContact: '',
-                                    alternateArrangements: '',
-                                    documents: [],
-                                    priority: 'medium',
-                                    notifyAdmin: true,
-                                    notifyHOD: true
-                                })}
+                                onClick={() => {
+                                    setLeaveErrors({});
+                                    setLeaveFormData({
+                                        teacherId: user.id,
+                                        teacherName: user.name,
+                                        leaveType: '',
+                                        startDate: '',
+                                        endDate: '',
+                                        reason: '',
+                                        emergencyContact: '',
+                                        alternateArrangements: '',
+                                        documents: [],
+                                        priority: 'medium',
+                                        notifyAdmin: true,
+                                        notifyHOD: true
+                                    });
+                                }}
                                 className="px-6 py-3 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                             >
                                 Clear Form
@@ -665,8 +744,7 @@ const TeacherLeaveManagement = ({ user, teachers, subjects, onLeaveSubmit }) => 
                             <button
                                 type="button"
                                 onClick={handleSubmitLeave}
-                                disabled={!leaveFormData.leaveType || !leaveFormData.startDate || !leaveFormData.endDate || !leaveFormData.reason}
-                                className="px-6 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg hover:from-indigo-700 hover:to-purple-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg flex items-center gap-2"
+                                className="px-6 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg hover:from-indigo-700 hover:to-purple-700 transition-all shadow-lg flex items-center gap-2"
                             >
                                 <Send className="w-4 h-4" />
                                 Submit Leave Request

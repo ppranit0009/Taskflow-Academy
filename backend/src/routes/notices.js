@@ -13,19 +13,21 @@ const {
   getNoticeStats
 } = require('../controllers/noticeController');
 const { protect, authorize } = require('../middleware/auth');
+const { requireFeatureFlag } = require('../services/featureFlags');
 
-// Public routes (for getting notices)
+// All notice routes require authentication for strict role/class row-level filtering
+router.use(protect);
+
 router.get('/', getNotices);
 router.get('/pinned', getPinnedNotices);
 router.get('/search', searchNotices);
-router.get('/stats', protect, authorize('admin'), getNoticeStats);
+router.get('/stats', authorize('admin'), getNoticeStats);
 router.get('/:id', getNoticeById);
 
-// Protected routes (require authentication)
-router.post('/', protect, authorize('admin', 'teacher', 'classTeacher'), createNotice);
-router.put('/:id', protect, updateNotice);
-router.delete('/:id', protect, deleteNotice);
-router.patch('/:id/pin', protect, togglePinNotice);
-router.post('/:id/comments', protect, addComment);
+router.post('/', authorize('admin', 'teacher', 'classTeacher'), createNotice);
+router.put('/:id', updateNotice);
+router.delete('/:id', deleteNotice);
+router.patch('/:id/pin', togglePinNotice);
+router.post('/:id/comments', requireFeatureFlag('noticeComments'), addComment);
 
 module.exports = router;

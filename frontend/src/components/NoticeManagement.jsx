@@ -6,8 +6,12 @@ import {
   ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info
 } from 'lucide-react';
 import { noticeCategories, noticePriorities, noticeAudiences, demoNotices } from '../data/noticeData';
+import { FormErrorBanner, FormFieldError } from './FormFieldError';
+import { useToast } from '../context/ToastContext';
 
 const NoticeManagement = () => {
+  const toast = useToast();
+  const [noticeErrors, setNoticeErrors] = useState({});
   const [notices, setNotices] = useState(demoNotices);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingNotice, setEditingNotice] = useState(null);
@@ -58,6 +62,16 @@ const NoticeManagement = () => {
 
   // Handle create/update notice
   const handleSaveNotice = () => {
+    const errs = {};
+    if (!newNotice.title.trim()) errs.title = 'Notice title is required.';
+    if (!newNotice.content.trim()) errs.content = 'Notice content is required.';
+    if (Object.keys(errs).length > 0) {
+      setNoticeErrors(errs);
+      toast.warning('Please enter both a notice title and content.');
+      return;
+    }
+    setNoticeErrors({});
+
     if (editingNotice) {
       // Update existing notice
       setNotices(notices.map(notice => 
@@ -69,6 +83,7 @@ const NoticeManagement = () => {
             }
           : notice
       ));
+      toast.success(`Notice "${newNotice.title || editingNotice.title}" updated!`);
       setEditingNotice(null);
     } else {
       // Create new notice
@@ -83,6 +98,7 @@ const NoticeManagement = () => {
         comments: []
       };
       setNotices([notice, ...notices]);
+      toast.success(`Notice "${notice.title || 'New Notice'}" published!`);
     }
     
     // Reset form
@@ -105,16 +121,21 @@ const NoticeManagement = () => {
   const handleDeleteNotice = (noticeId) => {
     if (window.confirm('Are you sure you want to delete this notice?')) {
       setNotices(notices.filter(notice => notice.id !== noticeId));
+      toast.success('Notice deleted.');
     }
   };
 
   // Handle toggle pin
   const handleTogglePin = (noticeId) => {
+    const target = notices.find(n => n.id === noticeId);
     setNotices(notices.map(notice => 
       notice.id === noticeId 
         ? { ...notice, isPinned: !notice.isPinned }
         : notice
     ));
+    if (target) {
+      toast.info(target.isPinned ? 'Notice unpinned.' : 'Notice pinned to top.');
+    }
   };
 
   // Handle edit notice
@@ -412,6 +433,7 @@ const NoticeManagement = () => {
                     onClick={() => {
                       setShowCreateModal(false);
                       setEditingNotice(null);
+                      setNoticeErrors({});
                       setNewNotice({
                         title: '',
                         content: '',
@@ -434,6 +456,9 @@ const NoticeManagement = () => {
 
               {/* Modal Body */}
               <div className="p-6 space-y-4">
+                <FormErrorBanner
+                  message={Object.values(noticeErrors).some(Boolean) ? 'Please fill in the required notice fields below.' : ''}
+                />
                 {/* Title */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
@@ -442,10 +467,17 @@ const NoticeManagement = () => {
                   <input
                     type="text"
                     value={newNotice.title}
-                    onChange={(e) => setNewNotice({ ...newNotice, title: e.target.value })}
+                    onChange={(e) => {
+                      setNewNotice({ ...newNotice, title: e.target.value });
+                      if (noticeErrors.title) setNoticeErrors(prev => ({ ...prev, title: '' }));
+                    }}
+                    aria-invalid={Boolean(noticeErrors.title)}
                     placeholder="Enter notice title..."
-                    className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className={`w-full px-4 py-2 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 ${
+                      noticeErrors.title ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                    }`}
                   />
+                  <FormFieldError message={noticeErrors.title} />
                 </div>
 
                 {/* Content */}
@@ -455,11 +487,18 @@ const NoticeManagement = () => {
                   </label>
                   <textarea
                     value={newNotice.content}
-                    onChange={(e) => setNewNotice({ ...newNotice, content: e.target.value })}
+                    onChange={(e) => {
+                      setNewNotice({ ...newNotice, content: e.target.value });
+                      if (noticeErrors.content) setNoticeErrors(prev => ({ ...prev, content: '' }));
+                    }}
+                    aria-invalid={Boolean(noticeErrors.content)}
                     placeholder="Enter notice content..."
                     rows={6}
-                    className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                    className={`w-full px-4 py-2 border rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 resize-none ${
+                      noticeErrors.content ? 'border-red-500 focus:ring-red-500' : 'border-slate-300 dark:border-slate-600 focus:ring-indigo-500'
+                    }`}
                   />
+                  <FormFieldError message={noticeErrors.content} />
                 </div>
 
                 {/* Category, Priority, Audience */}
@@ -567,6 +606,7 @@ const NoticeManagement = () => {
                   onClick={() => {
                     setShowCreateModal(false);
                     setEditingNotice(null);
+                    setNoticeErrors({});
                     setNewNotice({
                       title: '',
                       content: '',
@@ -586,8 +626,7 @@ const NoticeManagement = () => {
                 </button>
                 <button
                   onClick={handleSaveNotice}
-                  disabled={!newNotice.title || !newNotice.content}
-                  className="px-6 py-2.5 rounded-lg font-medium text-white bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  className="px-6 py-2.5 rounded-lg font-medium text-white bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 transition-all flex items-center gap-2"
                 >
                   <Save className="w-4 h-4" />
                   {editingNotice ? 'Update Notice' : 'Create Notice'}

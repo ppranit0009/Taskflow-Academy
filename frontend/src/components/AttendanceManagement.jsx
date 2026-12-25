@@ -1,7 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { Calendar, Users, TrendingUp, Download, Search, ChevronDown, CheckCircle, XCircle, Clock, BarChart3 } from 'lucide-react';
+import { useToast } from '../context/ToastContext';
 
 const AttendanceManagement = ({ attendanceRecords, students, classes, subjects, onUpdateAttendance }) => {
+    const toast = useToast();
     const [selectedClass, setSelectedClass] = useState('all');
     const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
     const [searchQuery, setSearchQuery] = useState('');
@@ -135,6 +137,7 @@ const AttendanceManagement = ({ attendanceRecords, students, classes, subjects, 
                 });
             }
         });
+        toast.success(`Marked ${filteredStudents.length} students present for ${selectedDate}.`);
     };
 
     // Export to CSV
@@ -161,6 +164,7 @@ const AttendanceManagement = ({ attendanceRecords, students, classes, subjects, 
         a.href = url;
         a.download = `attendance-${selectedDate}.csv`;
         a.click();
+        toast.success(`Exported attendance-${selectedDate}.csv`);
     };
 
     // Search filtered students

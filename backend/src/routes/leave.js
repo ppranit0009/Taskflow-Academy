@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const leaveController = require('../controllers/leaveController');
 const { protect, authorize } = require('../middleware/auth');
+const { requireFeatureFlag } = require('../services/featureFlags');
 const multer = require('multer');
 const path = require('path');
 
@@ -42,6 +43,7 @@ router.use(protect);
 
 // Teacher routes
 router.post('/request', 
+    authorize('teacher', 'classTeacher', 'admin'),
     upload.array('documents', 5), 
     leaveController.submitLeaveRequest
 );
@@ -72,9 +74,10 @@ router.put('/:leaveId/status',
     leaveController.updateLeaveStatus
 );
 
-// AI Analysis route
+// AI Analysis route (kill-switch guarded)
 router.post('/analyze-substitutes',
     authorize('admin', 'hod'),
+    requireFeatureFlag('aiSubstituteAgent'),
     leaveController.analyzeSubstitutes
 );
 

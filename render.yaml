@@ -1,0 +1,48 @@
+services:
+  # Isolated Staging Backend (runs on `staging` branch & separate staging MongoDB)
+  - type: web
+    name: taskflow-backend-staging
+    runtime: node
+    rootDir: backend
+    branch: staging
+    buildCommand: npm ci
+    startCommand: node src/server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ENV
+        value: staging
+      - key: PORT
+        value: 5000
+      - key: MONGODB_URI
+        sync: false # Set to staging MongoDB Atlas database (never production!)
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false # Set to your Cloudflare/Vercel staging preview URL
+
+  # Production Backend (runs on `master` branch & production MongoDB)
+  - type: web
+    name: taskflow-backend-production
+    runtime: node
+    rootDir: backend
+    branch: master
+    buildCommand: npm ci
+    startCommand: node src/server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false

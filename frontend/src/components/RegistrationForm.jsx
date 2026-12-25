@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { User, Mail, Phone, Lock, School, GraduationCap, ArrowLeft, CheckCircle, AlertCircle, Shield } from 'lucide-react';
+import { User, Mail, Phone, Lock, School, GraduationCap, ArrowLeft, CheckCircle } from 'lucide-react';
+import { FormErrorBanner, FormFieldError } from './FormFieldError';
+import { useToast } from '../context/ToastContext';
 
 const RegistrationForm = ({ onRegister, onBackToLogin }) => {
+    const toast = useToast();
     const [formData, setFormData] = useState({
         name: '',
         email: '',
@@ -10,27 +13,59 @@ const RegistrationForm = ({ onRegister, onBackToLogin }) => {
         role: 'student'
     });
     const [error, setError] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
     const [successData, setSuccessData] = useState(null);
 
     const handleChange = (e) => {
+        const { name, value } = e.target;
         setFormData({
             ...formData,
-            [e.target.name]: e.target.value
+            [name]: value
         });
+        if (fieldErrors[name]) {
+            setFieldErrors((prev) => ({ ...prev, [name]: '' }));
+        }
         setError('');
+    };
+
+    const validateFields = () => {
+        const nextErrors = {};
+        if (!formData.name.trim()) {
+            nextErrors.name = 'Full name is required.';
+        } else if (formData.name.trim().length < 2) {
+            nextErrors.name = 'Name must be at least 2 characters.';
+        }
+
+        if (!formData.email.trim()) {
+            nextErrors.email = 'Email address is required.';
+        } else if (!/\S+@\S+\.\S+/.test(formData.email.trim())) {
+            nextErrors.email = 'Enter a valid email address (e.g., name@example.com).';
+        }
+
+        const digitsOnly = formData.phone.replace(/\D/g, '');
+        if (!formData.phone.trim()) {
+            nextErrors.phone = 'Phone number is required.';
+        } else if (digitsOnly.length < 10 || digitsOnly.length > 15) {
+            nextErrors.phone = 'Enter a valid phone number (10-15 digits).';
+        }
+
+        if (!formData.password) {
+            nextErrors.password = 'Password is required.';
+        } else if (formData.password.length < 3) {
+            nextErrors.password = 'Password must be at least 3 characters.';
+        }
+
+        setFieldErrors(nextErrors);
+        return Object.keys(nextErrors).length === 0;
     };
 
     const handleSubmit = (e) => {
         e.preventDefault();
 
-        // Basic validation
-        if (!formData.name || !formData.email || !formData.phone || !formData.password) {
-            setError('Please fill in all fields');
-            return;
-        }
-
-        if (formData.password.length < 3) {
-            setError('Password must be at least 3 characters');
+        if (!validateFields()) {
+            const msg = 'Please fix the highlighted fields below.';
+            setError(msg);
+            toast.warning(msg);
             return;
         }
 
@@ -43,7 +78,9 @@ const RegistrationForm = ({ onRegister, onBackToLogin }) => {
                 ...formData
             });
         } else {
-            setError(result.message || 'Registration failed');
+            const msg = result.message || 'Registration failed';
+            setError(msg);
+            toast.error(msg);
         }
     };
 
@@ -77,6 +114,10 @@ const RegistrationForm = ({ onRegister, onBackToLogin }) => {
                             {successData.id}
                         </p>
                     </div>
+
+                    <p className="mt-4 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/50 rounded-lg p-3">
+                        Security tip: After signing in, click <strong>Enable 2FA</strong> in the top bar to protect your account even if your password is stolen.
+                    </p>
                 </div>
 
                 <button
@@ -104,13 +145,8 @@ const RegistrationForm = ({ onRegister, onBackToLogin }) => {
                 <p className="text-slate-500 dark:text-slate-400">Join TaskFlow Academy today</p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-                {error && (
-                    <div className="flex items-center p-3 text-sm text-red-600 bg-red-50 dark:bg-red-900/20 dark:text-red-400 rounded-lg border border-red-100 dark:border-red-900/30">
-                        <AlertCircle className="w-4 h-4 mr-2 flex-shrink-0" />
-                        {error}
-                    </div>
-                )}
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                <FormErrorBanner message={error} />
 
                 {/* Role Selection */}
                 <div className="grid grid-cols-3 gap-3 mb-6">
@@ -150,60 +186,96 @@ const RegistrationForm = ({ onRegister, onBackToLogin }) => {
                 </div>
 
                 <div className="space-y-4">
-                    <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                            <User className="h-5 w-5 text-slate-400" />
+                    <div>
+                        <div className="relative">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <User className="h-5 w-5 text-slate-400" />
+                            </div>
+                            <input
+                                type="text"
+                                name="name"
+                                value={formData.name}
+                                onChange={handleChange}
+                                placeholder="Full Name"
+                                aria-invalid={Boolean(fieldErrors.name)}
+                                aria-describedby={fieldErrors.name ? 'reg-name-error' : undefined}
+                                className={`block w-full pl-10 pr-3 py-2.5 border rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                                    fieldErrors.name
+                                        ? 'border-red-500 focus:ring-red-500'
+                                        : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                                }`}
+                            />
                         </div>
-                        <input
-                            type="text"
-                            name="name"
-                            value={formData.name}
-                            onChange={handleChange}
-                            placeholder="Full Name"
-                            className="block w-full pl-10 pr-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
-                        />
+                        <FormFieldError id="reg-name-error" message={fieldErrors.name} />
                     </div>
 
-                    <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                            <Mail className="h-5 w-5 text-slate-400" />
+                    <div>
+                        <div className="relative">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <Mail className="h-5 w-5 text-slate-400" />
+                            </div>
+                            <input
+                                type="email"
+                                name="email"
+                                value={formData.email}
+                                onChange={handleChange}
+                                placeholder="Email Address"
+                                aria-invalid={Boolean(fieldErrors.email)}
+                                aria-describedby={fieldErrors.email ? 'reg-email-error' : undefined}
+                                className={`block w-full pl-10 pr-3 py-2.5 border rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                                    fieldErrors.email
+                                        ? 'border-red-500 focus:ring-red-500'
+                                        : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                                }`}
+                            />
                         </div>
-                        <input
-                            type="email"
-                            name="email"
-                            value={formData.email}
-                            onChange={handleChange}
-                            placeholder="Email Address"
-                            className="block w-full pl-10 pr-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
-                        />
+                        <FormFieldError id="reg-email-error" message={fieldErrors.email} />
                     </div>
 
-                    <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                            <Phone className="h-5 w-5 text-slate-400" />
+                    <div>
+                        <div className="relative">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <Phone className="h-5 w-5 text-slate-400" />
+                            </div>
+                            <input
+                                type="tel"
+                                name="phone"
+                                value={formData.phone}
+                                onChange={handleChange}
+                                placeholder="Phone Number"
+                                aria-invalid={Boolean(fieldErrors.phone)}
+                                aria-describedby={fieldErrors.phone ? 'reg-phone-error' : undefined}
+                                className={`block w-full pl-10 pr-3 py-2.5 border rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                                    fieldErrors.phone
+                                        ? 'border-red-500 focus:ring-red-500'
+                                        : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                                }`}
+                            />
                         </div>
-                        <input
-                            type="tel"
-                            name="phone"
-                            value={formData.phone}
-                            onChange={handleChange}
-                            placeholder="Phone Number"
-                            className="block w-full pl-10 pr-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
-                        />
+                        <FormFieldError id="reg-phone-error" message={fieldErrors.phone} />
                     </div>
 
-                    <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                            <Lock className="h-5 w-5 text-slate-400" />
+                    <div>
+                        <div className="relative">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <Lock className="h-5 w-5 text-slate-400" />
+                            </div>
+                            <input
+                                type="password"
+                                name="password"
+                                value={formData.password}
+                                onChange={handleChange}
+                                placeholder="Create Password"
+                                aria-invalid={Boolean(fieldErrors.password)}
+                                aria-describedby={fieldErrors.password ? 'reg-password-error' : undefined}
+                                className={`block w-full pl-10 pr-3 py-2.5 border rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                                    fieldErrors.password
+                                        ? 'border-red-500 focus:ring-red-500'
+                                        : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                                }`}
+                            />
                         </div>
-                        <input
-                            type="password"
-                            name="password"
-                            value={formData.password}
-                            onChange={handleChange}
-                            placeholder="Create Password"
-                            className="block w-full pl-10 pr-3 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
-                        />
+                        <FormFieldError id="reg-password-error" message={fieldErrors.password} />
                     </div>
                 </div>
 

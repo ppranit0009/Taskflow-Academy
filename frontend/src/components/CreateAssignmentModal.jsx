@@ -5,8 +5,11 @@ import {
   Plus, Minus, CheckCircle, Brain, Puzzle, BookOpen,
   FolderOpen, ChevronRight, AlertCircle
 } from 'lucide-react';
+import { FormErrorBanner } from './FormFieldError';
+import { useToast } from '../context/ToastContext';
 
 const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
+  const toast = useToast();
   const [step, setStep] = useState(1); // 1: Type Selection, 2: Details & Upload
   const [assignmentType, setAssignmentType] = useState('standard');
   const [title, setTitle] = useState('');
@@ -128,14 +131,32 @@ const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
   };
 
   const updateQuizQuestion = (questionId, field, value) => {
-    setQuizQuestions(prev => prev.map(q =>
-      q.id === questionId ? { ...q, [field]: value } : q
-    ));
+    setQuizQuestions(prev => {
+      const next = prev.map((q, idx) => {
+        if (q.id === questionId) {
+          setErrors(e => {
+            if (!e[`question_${idx}`]) return e;
+            const updated = { ...e };
+            delete updated[`question_${idx}`];
+            return updated;
+          });
+          return { ...q, [field]: value };
+        }
+        return q;
+      });
+      return next;
+    });
   };
 
   const updateQuizOption = (questionId, optionIndex, value) => {
-    setQuizQuestions(prev => prev.map(q => {
+    setQuizQuestions(prev => prev.map((q, idx) => {
       if (q.id === questionId) {
+        setErrors(e => {
+          if (!e[`options_${idx}`]) return e;
+          const updated = { ...e };
+          delete updated[`options_${idx}`];
+          return updated;
+        });
         const newOptions = [...q.options];
         newOptions[optionIndex] = value;
         return { ...q, options: newOptions };
@@ -171,7 +192,10 @@ const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
   };
 
   const handleSubmit = () => {
-    if (!validateForm()) return;
+    if (!validateForm()) {
+      toast.warning('Please fix the highlighted assignment fields.');
+      return;
+    }
 
     const newAssignment = {
       id: Date.now(),
@@ -291,6 +315,9 @@ const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
                 exit={{ opacity: 0, x: -20 }}
                 className="space-y-6"
               >
+                <FormErrorBanner
+                  message={Object.keys(errors).length > 0 ? 'Please correct the highlighted assignment fields below.' : ''}
+                />
                 {/* Basic Details */}
                 <div className="space-y-4">
                   <div>
@@ -300,12 +327,16 @@ const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
                     <input
                       type="text"
                       value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      className={`w-full px-4 py-2.5 rounded-lg border ${errors.title ? 'border-red-500' : 'border-slate-200 dark:border-slate-700'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all`}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        if (errors.title) setErrors(prev => ({ ...prev, title: '' }));
+                      }}
+                      aria-invalid={Boolean(errors.title)}
+                      className={`w-full px-4 py-2.5 rounded-lg border ${errors.title ? 'border-red-500 focus:ring-red-500' : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 outline-none transition-all`}
                       placeholder="e.g., Advanced React Patterns"
                     />
                     {errors.title && (
-                      <p className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
+                      <p role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
                         <AlertCircle className="w-4 h-4 mr-1" />
                         {errors.title}
                       </p>
@@ -318,12 +349,16 @@ const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
                     </label>
                     <textarea
                       value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      className={`w-full px-4 py-2.5 rounded-lg border ${errors.description ? 'border-red-500' : 'border-slate-200 dark:border-slate-700'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none h-24 resize-none transition-all`}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        if (errors.description) setErrors(prev => ({ ...prev, description: '' }));
+                      }}
+                      aria-invalid={Boolean(errors.description)}
+                      className={`w-full px-4 py-2.5 rounded-lg border ${errors.description ? 'border-red-500 focus:ring-red-500' : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 outline-none h-24 resize-none transition-all`}
                       placeholder="Provide detailed instructions for this assignment..."
                     />
                     {errors.description && (
-                      <p className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
+                      <p role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
                         <AlertCircle className="w-4 h-4 mr-1" />
                         {errors.description}
                       </p>
@@ -338,11 +373,15 @@ const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
                       <input
                         type="date"
                         value={dueDate}
-                        onChange={(e) => setDueDate(e.target.value)}
-                        className={`w-full px-4 py-2.5 rounded-lg border ${errors.dueDate ? 'border-red-500' : 'border-slate-200 dark:border-slate-700'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all`}
+                        onChange={(e) => {
+                          setDueDate(e.target.value);
+                          if (errors.dueDate) setErrors(prev => ({ ...prev, dueDate: '' }));
+                        }}
+                        aria-invalid={Boolean(errors.dueDate)}
+                        className={`w-full px-4 py-2.5 rounded-lg border ${errors.dueDate ? 'border-red-500 focus:ring-red-500' : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 outline-none transition-all`}
                       />
                       {errors.dueDate && (
-                        <p className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
+                        <p role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
                           <AlertCircle className="w-4 h-4 mr-1" />
                           {errors.dueDate}
                         </p>
@@ -355,12 +394,16 @@ const CreateAssignmentModal = ({ isOpen, onClose, onCreateAssignment }) => {
                       <input
                         type="number"
                         value={points}
-                        onChange={(e) => setPoints(e.target.value)}
-                        className={`w-full px-4 py-2.5 rounded-lg border ${errors.points ? 'border-red-500' : 'border-slate-200 dark:border-slate-700'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all`}
+                        onChange={(e) => {
+                          setPoints(e.target.value);
+                          if (errors.points) setErrors(prev => ({ ...prev, points: '' }));
+                        }}
+                        aria-invalid={Boolean(errors.points)}
+                        className={`w-full px-4 py-2.5 rounded-lg border ${errors.points ? 'border-red-500 focus:ring-red-500' : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'} bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 outline-none transition-all`}
                         placeholder="100"
                       />
                       {errors.points && (
-                        <p className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
+                        <p role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400 flex items-center">
                           <AlertCircle className="w-4 h-4 mr-1" />
                           {errors.points}
                         </p>

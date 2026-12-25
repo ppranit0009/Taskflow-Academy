@@ -1,0 +1,42 @@
+name: Staging CI & Verification
+
+on:
+  push:
+    branches: [staging]
+  pull_request:
+    branches: [staging, master]
+
+jobs:
+  verify-staging:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install & build staging frontend
+        working-directory: frontend
+        env:
+          VITE_APP_ENV: staging
+          VITE_APP_NAME: TaskFlow Academy (Staging)
+          VITE_API_URL: ${{ secrets.STAGING_API_URL || 'https://taskflow-backend-staging.onrender.com/api' }}
+        run: |
+          npm ci
+          npm audit --omit=dev
+          npm run build -- --mode staging
+
+      - name: Install & verify backend syntax and security audit
+        working-directory: backend
+        run: |
+          npm ci
+          npm audit --omit=dev
+          node -c src/server.js
+          node -c src/utils/totp.js
+          node -c src/middleware/rowLevelSecurity.js
+          node -c src/services/errorTracker.js
+          node -c src/services/featureFlags.js

@@ -44,6 +44,37 @@ const userSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Class'
   }],
+  twoFactor: {
+    enabled: {
+      type: Boolean,
+      default: false
+    },
+    secret: {
+      type: String,
+      select: false
+    },
+    pendingSecret: {
+      type: String,
+      select: false
+    },
+    backupCodes: [{
+      codeHash: {
+        type: String,
+        required: true
+      },
+      used: {
+        type: Boolean,
+        default: false
+      },
+      usedAt: Date
+    }],
+    failedAttempts: {
+      type: Number,
+      default: 0
+    },
+    lockUntil: Date,
+    enabledAt: Date
+  },
   createdAt: {
     type: Date,
     default: Date.now
